@@ -1,0 +1,183 @@
+-- Funciones que usa la app a través de la API de Supabase (clave anónima).
+-- Proyecto "Visitantes y proveedores", aplicado el 2026-12-15 después de
+-- esquema.sql y acceso.sql. Las tablas siguen sin acceso directo desde la API:
+-- solo estas funciones (security definer) las leen o escriben, y cada una
+-- revisa por su cuenta la clave, la sesión o el rol.
+
+-- Sesiones de proveedores: la app guarda el token en la cookie (JWT firmado)
+-- y aquí solo queda su sha256.
+create table if not exists solicitud_certificados.sesiones_proveedor (
+  id          bigint generated always as identity primary key,
+  nit         text        not null references solicitud_certificados.usuarios_proveedor (nit) on delete cascade,
+  token_hash  text        not null unique,
+  creada_en   timestamptz not null default now(),
+  expira_en   timestamptz not null
+);
+create index if not exists sesiones_proveedor_expira_idx on solicitud_certificados.sesiones_proveedor (expira_en);
+alter table solicitud_certificados.sesiones_proveedor enable row level security;
+revoke all on table solicitud_certificados.sesiones_proveedor from anon, authenticated;
+
+-- Ingreso: NIT + clave. Bloquea 15 minutos tras 5 intentos fallidos seguidos.
+create or replace function public.sc_ingresar_proveedor(p_nit text, p_clave text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  u record;
+  v_token text;
+begin
+  select id, nit, clave_hash, activo, intentos_fallidos, bloqueado_hasta, debe_cambiar_clave
+    into u
+    from solicitud_certificados.usuarios_proveedor
+   where nit = p_nit
+   for update;
+
+  if not found then
+    -- Misma demora exista o no el NIT.
+    perform extensions.crypt(coalesce(p_clave, ''), '$2a$10$dATCgrSfyMZleXWgZFdjsufpm0753blLtT7MY9xBxzApmZ/Cm0Jhm');
+    return jsonb_build_object('resultado', 'invalido');
+  end if;
+
+  if u.bloqueado_hasta is not null and u.bloqueado_hasta > now() then
+    return jsonb_build_object('resultado', 'bloqueado');
+  end if;
+
+  if u.activo and u.clave_hash = extensions.crypt(coalesce(p_clave, ''), u.clave_hash) then
+    update solicitud_certificados.usuarios_proveedor
+       set intentos_fallidos = 0, bloqueado_hasta = null, ultimo_ingreso_en = now()
+     where id = u.id;
+
+    delete from solicitud_certificados.sesiones_proveedor where expira_en < now();
+    v_token := encode(extensions.gen_random_bytes(32), 'hex');
+    insert into solicitud_certificados.sesiones_proveedor (nit, token_hash, expira_en)
+    values (u.nit, encode(extensions.digest(v_token, 'sha256'), 'hex'), now() + interval '2 hours');
+
+    return jsonb_build_object('resultado', 'ok', 'cambiar_clave', u.debe_cambiar_clave, 'token', v_token);
+  end if;
+
+  if u.intentos_fallidos + 1 >= 5 then
+    update solicitud_certificados.usuarios_proveedor
+       set intentos_fallidos = 0, bloqueado_hasta = now() + interval '15 minutes'
+     where id = u.id;
+    return jsonb_build_object('resultado', 'bloqueado');
+  end if;
+
+  update solicitud_certificados.usuarios_proveedor
+     set intentos_fallidos = intentos_fallidos + 1
+   where id = u.id;
+  return jsonb_build_object('resultado', 'invalido');
+end;
+$$;
+
+-- ¿El token corresponde a una sesión vigente de ese NIT? (uso interno)
+create or replace function solicitud_certificados.sesion_valida(p_nit text, p_token text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+      from solicitud_certificados.sesiones_proveedor s
+      join solicitud_certificados.usuarios_proveedor u on u.nit = s.nit and u.activo
+     where s.nit = p_nit
+       and s.token_hash = encode(extensions.digest(coalesce(p_token, ''), 'sha256'), 'hex')
+       and s.expira_en > now()
+  );
+$$;
+
+-- Cambia la clave del proveedor con sesión vigente.
+create or replace function public.sc_cambiar_clave(p_nit text, p_token text, p_nueva text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not solicitud_certificados.sesion_valida(p_nit, p_token) then
+    return false;
+  end if;
+  if length(coalesce(p_nueva, '')) < 8 or position(p_nit in p_nueva) > 0 then
+    raise exception 'clave no válida' using errcode = '22023';
+  end if;
+  update solicitud_certificados.usuarios_proveedor
+     set clave_hash = extensions.crypt(p_nueva, extensions.gen_salt('bf', 10)),
+         debe_cambiar_clave = false,
+         clave_cambiada_en = now()
+   where nit = p_nit;
+  return true;
+end;
+$$;
+
+-- Cierra la sesión (borra el token).
+create or replace function public.sc_cerrar_sesion(p_nit text, p_token text)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  delete from solicitud_certificados.sesiones_proveedor
+   where nit = p_nit
+     and token_hash = encode(extensions.digest(coalesce(p_token, ''), 'sha256'), 'hex');
+$$;
+
+-- Registra una solicitud del proveedor con sesión vigente. Devuelve el id.
+create or replace function public.sc_registrar_solicitud(
+  p_nit text, p_token text, p_correo text, p_card_code text, p_card_name text,
+  p_archivo_origen text, p_paginas text, p_tipo text, p_estado text
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare v_id bigint;
+begin
+  if not solicitud_certificados.sesion_valida(p_nit, p_token) then
+    raise exception 'sesión no válida' using errcode = '42501';
+  end if;
+  insert into solicitud_certificados.solicitudes
+    (nit, correo, card_code, card_name, archivo_origen, paginas, tipo, estado)
+  values (p_nit, p_correo, p_card_code, p_card_name, p_archivo_origen, p_paginas, p_tipo, p_estado)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+-- Solicitudes para el panel de administración: solo usuarios de Supabase Auth.
+create or replace function public.sc_listar_solicitudes(p_nit text default null, p_limite integer default 200)
+returns table (id bigint, nit text, correo text, card_name text, tipo text, estado text, creada_en timestamptz)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if (select auth.role()) is distinct from 'authenticated'
+     or coalesce((select auth.jwt() ->> 'is_anonymous'), 'false') = 'true' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return query
+    select s.id, s.nit, s.correo, s.card_name, s.tipo, s.estado, s.creada_en
+      from solicitud_certificados.solicitudes s
+     where p_nit is null or s.nit = p_nit
+     order by s.creada_en desc
+     limit least(greatest(coalesce(p_limite, 200), 1), 500);
+end;
+$$;
+
+-- Permisos: nadie ejecuta funciones por defecto; la app usa anon, el panel authenticated.
+revoke all on function solicitud_certificados.sesion_valida(text, text) from public, anon, authenticated;
+revoke all on function public.sc_ingresar_proveedor(text, text) from public;
+revoke all on function public.sc_cambiar_clave(text, text, text) from public;
+revoke all on function public.sc_cerrar_sesion(text, text) from public;
+revoke all on function public.sc_registrar_solicitud(text, text, text, text, text, text, text, text, text) from public;
+revoke all on function public.sc_listar_solicitudes(text, integer) from public, anon;
+grant execute on function public.sc_ingresar_proveedor(text, text) to anon, authenticated;
+grant execute on function public.sc_cambiar_clave(text, text, text) to anon, authenticated;
+grant execute on function public.sc_cerrar_sesion(text, text) to anon, authenticated;
+grant execute on function public.sc_registrar_solicitud(text, text, text, text, text, text, text, text, text) to anon, authenticated;
+grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;

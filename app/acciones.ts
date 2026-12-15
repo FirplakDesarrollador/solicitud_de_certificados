@@ -3,7 +3,7 @@
 import { obtenerSesion } from "@/lib/acceso";
 import { buscarCertificado, type CertificadoEncontrado } from "@/lib/certificados";
 import { correoConfigurado, enviarCertificado } from "@/lib/correo";
-import { obtenerDb } from "@/lib/db";
+import { llamarRpc } from "@/lib/supabase";
 import { consultarSap } from "@/lib/sap";
 import {
   formasNitSap,
@@ -114,7 +114,7 @@ export async function enviarSolicitud(
   // El registro no debe impedir la entrega.
   let radicado: string | undefined;
   try {
-    radicado = (await guardarSolicitud(resultado.datos, socio, certificado, correoEnviado)) ?? undefined;
+    radicado = await guardarSolicitud(resultado.datos, sesion.token, socio, certificado, correoEnviado);
   } catch (error) {
     console.error("Se entregó el certificado, pero no se pudo registrar la solicitud:", error);
   }
@@ -139,26 +139,24 @@ async function buscarProveedores(nit: string): Promise<SocioSap[]> {
   return [];
 }
 
+/** Registra la solicitud con sc_registrar_solicitud, que exige la sesión vigente del proveedor. */
 async function guardarSolicitud(
   s: Solicitud,
+  token: string,
   socio: SocioSap,
   certificado: CertificadoEncontrado,
   correoEnviado: boolean | null,
-): Promise<string | null> {
-  const db = obtenerDb();
-  if (!db) {
-    console.warn("Sin SUPABASE_DB_URL: la solicitud no queda registrada.");
-    return null;
-  }
-
-  const [fila] = await db<{ id: string }[]>`
-    insert into solicitud_certificados.solicitudes
-      (nit, correo, card_code, card_name, archivo_origen, paginas, tipo, estado)
-    values
-      (${s.nit}, ${s.correo}, ${socio.CardCode}, ${socio.CardName},
-       ${certificado.origen}, ${certificado.paginas.map((p) => p + 1).join(",")}, ${certificado.tipo},
-       ${correoEnviado === true ? "enviada" : correoEnviado === false ? "fallida" : "descargada"})
-    returning id
-  `;
-  return formatearRadicado(fila.id);
+): Promise<string> {
+  const id = await llamarRpc<number>("sc_registrar_solicitud", {
+    p_nit: s.nit,
+    p_token: token,
+    p_correo: s.correo,
+    p_card_code: socio.CardCode,
+    p_card_name: socio.CardName,
+    p_archivo_origen: certificado.origen,
+    p_paginas: certificado.paginas.map((p) => p + 1).join(","),
+    p_tipo: certificado.tipo,
+    p_estado: correoEnviado === true ? "enviada" : correoEnviado === false ? "fallida" : "descargada",
+  });
+  return formatearRadicado(id);
 }

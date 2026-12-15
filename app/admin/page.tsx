@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { obtenerSesion } from "@/lib/acceso";
-import { obtenerDb } from "@/lib/db";
+import { esSesionVencida, obtenerSesion } from "@/lib/acceso";
+import { llamarRpc } from "@/lib/supabase";
 import { formatearRadicado, normalizarNit } from "@/lib/solicitud";
 import { BotonSalir } from "../boton-salir";
 
@@ -15,7 +15,7 @@ type Fila = {
   card_name: string;
   tipo: string | null;
   estado: string;
-  creada_en: Date;
+  creada_en: string;
 };
 
 const LIMITE = 200;
@@ -33,19 +33,15 @@ const ETIQUETA_ESTADO: Record<string, string> = {
   pendiente: "Pendiente",
 };
 
-async function cargar(nit: string | null): Promise<{ filas: Fila[] } | { error: string }> {
-  const db = obtenerDb();
-  if (!db) return { error: "Falta SUPABASE_DB_URL: no hay cómo leer las solicitudes." };
+/** Lee las solicitudes con sc_listar_solicitudes, usando el token de Supabase Auth del admin. */
+async function cargar(nit: string | null, tokenSupabase: string): Promise<{ filas: Fila[] } | { error: string }> {
   try {
-    const filas = await db<Fila[]>`
-      select id, nit, correo, card_name, tipo, estado, creada_en
-      from solicitud_certificados.solicitudes
-      ${nit ? db`where nit = ${nit}` : db``}
-      order by creada_en desc
-      limit ${LIMITE}
-    `;
+    const filas = await llamarRpc<Fila[]>("sc_listar_solicitudes", { p_nit: nit, p_limite: LIMITE }, tokenSupabase);
     return { filas };
   } catch (error) {
+    if (esSesionVencida(error)) {
+      return { error: "Tu sesión de administración venció. Cierra sesión y vuelve a ingresar." };
+    }
     console.error("No se pudieron leer las solicitudes:", error);
     return { error: "No pudimos leer las solicitudes en este momento." };
   }
@@ -68,7 +64,7 @@ async function Contenido({ searchParams }: Pick<PageProps<"/admin">, "searchPara
   const { nit: nitEscrito } = await searchParams;
   const textoNit = typeof nitEscrito === "string" ? nitEscrito.trim() : "";
   const nit = textoNit ? normalizarNit(textoNit) : null;
-  const resultado = textoNit && !nit ? { error: "Ese NIT no es válido." } : await cargar(nit);
+  const resultado = textoNit && !nit ? { error: "Ese NIT no es válido." } : await cargar(nit, sesion.tokenSupabase);
 
   return (
     <>
@@ -137,7 +133,7 @@ async function Contenido({ searchParams }: Pick<PageProps<"/admin">, "searchPara
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
               {resultado.filas.map((f) => (
                 <tr key={f.id}>
-                  <td className="whitespace-nowrap px-4 py-3">{fecha.format(f.creada_en)}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{fecha.format(new Date(f.creada_en))}</td>
                   <td className="whitespace-nowrap px-4 py-3 font-mono">{formatearRadicado(f.id)}</td>
                   <td className="px-4 py-3">{f.nit}</td>
                   <td className="px-4 py-3">{f.card_name}</td>

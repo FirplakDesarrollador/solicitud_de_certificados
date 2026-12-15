@@ -6,11 +6,11 @@ import {
   AccesoNoDisponible,
   cerrarSesionActual,
   guardarClaveProveedor,
+  MINUTOS_BLOQUEO,
   obtenerSesion,
   verificarAdmin,
   verificarProveedor,
 } from "@/lib/acceso";
-import { MINUTOS_BLOQUEO } from "@/lib/bloqueo";
 import { validarClaveNueva } from "@/lib/clave-nueva";
 import { RUTA_CAMBIAR_CLAVE } from "@/lib/sesion";
 import { normalizarNit } from "@/lib/solicitud";
@@ -35,7 +35,7 @@ export async function ingresarProveedor(_previo: EstadoIngreso, formulario: Form
       };
     }
     if (resultado.tipo === "invalido") return { usuario: escrito, error: "El NIT o la clave no son correctos." };
-    await abrirSesion({ rol: "proveedor", nit, cambiarClave: resultado.cambiarClave });
+    await abrirSesion({ rol: "proveedor", nit, cambiarClave: resultado.cambiarClave, token: resultado.token });
     destino = resultado.cambiarClave ? RUTA_CAMBIAR_CLAVE : "/";
   } catch (error) {
     console.error("Falló el ingreso de proveedor:", error instanceof AccesoNoDisponible ? error.message : error);
@@ -56,11 +56,17 @@ export async function cambiarClave(_previo: EstadoCambioClave, formulario: FormD
   if (error) return { error };
 
   try {
-    if (!(await guardarClaveProveedor(sesion.nit, nueva))) {
+    if (!(await guardarClaveProveedor(sesion.nit, sesion.token, nueva))) {
       await cerrarSesionActual();
-      return { error: "Tu usuario no está activo. Escríbenos si crees que es un error." };
+      return { error: "Tu sesión terminó. Vuelve a ingresar con tu NIT y tu clave inicial." };
     }
-    await abrirSesion({ rol: "proveedor", nit: sesion.nit, cambiarClave: false });
+    await abrirSesion({
+      rol: "proveedor",
+      nit: sesion.nit,
+      cambiarClave: false,
+      token: sesion.token,
+      duracion: sesion.exp - Math.floor(Date.now() / 1000), // la sesión en la base no se alarga
+    });
   } catch (e) {
     console.error("No se pudo cambiar la clave:", e instanceof AccesoNoDisponible ? e.message : e);
     return { error: "No pudimos guardar tu clave en este momento. Intenta de nuevo en unos minutos." };
@@ -74,9 +80,10 @@ export async function ingresarAdmin(_previo: EstadoIngreso, formulario: FormData
   if (!correo || !clave) return { usuario: correo, error: "Escribe tu correo y tu clave." };
 
   try {
-    const confirmado = await verificarAdmin(correo, clave);
-    if (!confirmado) return { usuario: correo, error: "El correo o la clave no son correctos." };
-    await abrirSesion({ rol: "admin", correo: confirmado });
+    const admin = await verificarAdmin(correo, clave);
+    if (!admin) return { usuario: correo, error: "El correo o la clave no son correctos." };
+    // La sesión dura lo mismo que el token de Supabase, que usa el panel.
+    await abrirSesion({ rol: "admin", correo: admin.correo, tokenSupabase: admin.token, duracion: admin.expiraEn });
   } catch (error) {
     console.error("Falló el ingreso de administrador:", error instanceof AccesoNoDisponible ? error.message : error);
     return { usuario: correo, error: NO_DISPONIBLE };

@@ -1,17 +1,19 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { estaBloqueado, MAX_INTENTOS, trasFallo } from "./bloqueo";
 import { validarClaveNueva } from "./clave-nueva";
-import { generarClave, HASH_SENUELO } from "./claves";
+import { generarClave } from "./claves";
 import { crearSesion, destinoPara, leerSesion, secretoValido, type Sesion } from "./sesion";
 
 const SECRETO = "s".repeat(40);
 
-describe("claves", () => {
-  it("el hash señuelo es un bcrypt de costo 10 que pgcrypto acepta", () => {
-    expect(HASH_SENUELO).toMatch(/^\$2a\$10\$[./A-Za-z0-9]{53}$/);
-  });
+/** Arma un JWT a mano, para probar cabeceras y datos que la app nunca emitiría. */
+function jwt(cabecera: object, claims: object, secreto = SECRETO): string {
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const sinFirma = `${b64(cabecera)}.${b64(claims)}`;
+  return `${sinFirma}.${createHmac("sha256", secreto).update(sinFirma).digest("base64url")}`;
+}
 
+describe("claves", () => {
   it("genera claves del largo pedido sin caracteres confusos", () => {
     const clave = generarClave(16);
     expect(clave).toHaveLength(16);
@@ -31,29 +33,53 @@ describe("claves", () => {
   });
 });
 
-describe("sesión", () => {
+describe("sesión (JWT)", () => {
   const ahora = Date.UTC(2026, 11, 15, 12);
+  const proveedor = { rol: "proveedor", nit: "900123456", cambiarClave: false, token: "abc" } as const;
 
-  it("lee la sesión que firmó", () => {
-    const token = crearSesion({ rol: "proveedor", nit: "900123456", cambiarClave: false }, SECRETO, ahora);
-    expect(leerSesion(token, SECRETO, ahora)).toMatchObject({ rol: "proveedor", nit: "900123456", cambiarClave: false });
+  it("emite un JWT HS256 estándar y lo lee", () => {
+    const token = crearSesion(proveedor, SECRETO, ahora);
+    const [cabecera, cuerpo] = token.split(".");
+    expect(JSON.parse(Buffer.from(cabecera, "base64url").toString())).toEqual({ alg: "HS256", typ: "JWT" });
+    expect(JSON.parse(Buffer.from(cuerpo, "base64url").toString())).toMatchObject({
+      sub: "900123456",
+      rol: "proveedor",
+      cc: false,
+      sid: "abc",
+      iat: ahora / 1000,
+      exp: ahora / 1000 + 7200,
+    });
+    expect(leerSesion(token, SECRETO, ahora)).toEqual({ ...proveedor, exp: ahora / 1000 + 7200 });
   });
 
-  it("una sesión de proveedor sin la marca obliga a cambiar la clave", () => {
-    const cuerpo = Buffer.from(JSON.stringify({ rol: "proveedor", nit: "900123456", exp: 9e9 })).toString("base64url");
-    const firma = createHmac("sha256", SECRETO).update(cuerpo).digest("base64url");
-    expect(leerSesion(`${cuerpo}.${firma}`, SECRETO, ahora)).toMatchObject({ cambiarClave: true });
+  it("la sesión de admin dura lo que diga Supabase, sin pasar del máximo", () => {
+    const admin = { rol: "admin", correo: "a@firplak.com", tokenSupabase: "t" } as const;
+    expect(leerSesion(crearSesion({ ...admin, duracion: 3600 }, SECRETO, ahora), SECRETO, ahora)?.exp).toBe(
+      ahora / 1000 + 3600,
+    );
+    expect(leerSesion(crearSesion({ ...admin, duracion: 99_999 }, SECRETO, ahora), SECRETO, ahora)?.exp).toBe(
+      ahora / 1000 + 8 * 3600,
+    );
   });
 
-  it("rechaza otra firma, datos alterados o un token vencido", () => {
-    const token = crearSesion({ rol: "admin", correo: "a@firplak.com" }, SECRETO, ahora);
+  it("un JWT de proveedor sin la marca obliga a cambiar la clave", () => {
+    const token = jwt({ alg: "HS256" }, { sub: "900123456", rol: "proveedor", sid: "abc", exp: 9e9 });
+    expect(leerSesion(token, SECRETO, ahora)).toMatchObject({ cambiarClave: true });
+  });
+
+  it("rechaza otra firma, datos alterados, otro algoritmo o un token vencido", () => {
+    const token = crearSesion(proveedor, SECRETO, ahora);
     expect(leerSesion(token, "otro".repeat(10), ahora)).toBeNull();
 
-    const [, firma] = token.split(".");
-    const falso = Buffer.from(JSON.stringify({ rol: "admin", correo: "x@x.com", exp: 9e9 })).toString("base64url");
-    expect(leerSesion(`${falso}.${firma}`, SECRETO, ahora)).toBeNull();
+    const [cabecera, , firma] = token.split(".");
+    const falso = Buffer.from(JSON.stringify({ sub: "1", rol: "proveedor", sid: "x", exp: 9e9 })).toString("base64url");
+    expect(leerSesion(`${cabecera}.${falso}.${firma}`, SECRETO, ahora)).toBeNull();
 
-    expect(leerSesion(token, SECRETO, ahora + 9 * 3600_000)).toBeNull();
+    expect(leerSesion(jwt({ alg: "none" }, { sub: "1", rol: "proveedor", sid: "x", exp: 9e9 }), SECRETO, ahora)).toBeNull();
+    expect(leerSesion(jwt({ alg: "HS256" }, { rol: "proveedor", sid: "x", exp: 9e9 }), SECRETO, ahora)).toBeNull();
+    expect(leerSesion(jwt({ alg: "HS256" }, { sub: "1", rol: "proveedor", exp: 9e9 }), SECRETO, ahora)).toBeNull();
+
+    expect(leerSesion(token, SECRETO, ahora + 3 * 3600_000)).toBeNull();
     expect(leerSesion(undefined, SECRETO, ahora)).toBeNull();
     expect(leerSesion("basura", SECRETO, ahora)).toBeNull();
   });
@@ -66,9 +92,9 @@ describe("sesión", () => {
 });
 
 describe("destinoPara", () => {
-  const proveedor: Sesion = { rol: "proveedor", nit: "900123456", cambiarClave: false, exp: 0 };
+  const proveedor: Sesion = { rol: "proveedor", nit: "900123456", cambiarClave: false, token: "abc", exp: 0 };
   const nuevo: Sesion = { ...proveedor, cambiarClave: true };
-  const admin: Sesion = { rol: "admin", correo: "a@firplak.com", exp: 0 };
+  const admin: Sesion = { rol: "admin", correo: "a@firplak.com", tokenSupabase: "t", exp: 0 };
 
   it("sin sesión manda al ingreso que corresponde", () => {
     expect(destinoPara("/", null)).toEqual({ tipo: "redirigir", a: "/ingresar" });
@@ -94,21 +120,5 @@ describe("destinoPara", () => {
     expect(destinoPara("/admin", admin)).toEqual({ tipo: "seguir" });
     expect(destinoPara("/", admin)).toEqual({ tipo: "redirigir", a: "/admin" });
     expect(destinoPara("/admin/ingresar", admin)).toEqual({ tipo: "redirigir", a: "/admin" });
-  });
-});
-
-describe("bloqueo", () => {
-  const ahora = new Date("2026-12-15T12:00:00Z");
-
-  it("bloquea al llegar al máximo de intentos", () => {
-    let estado = { intentosFallidos: 0, bloqueadoHasta: null as Date | null };
-    for (let i = 1; i < MAX_INTENTOS; i++) {
-      estado = trasFallo(estado, ahora);
-      expect(estaBloqueado(estado, ahora)).toBe(false);
-    }
-    estado = trasFallo(estado, ahora);
-    expect(estaBloqueado(estado, ahora)).toBe(true);
-    expect(estado.intentosFallidos).toBe(0);
-    expect(estaBloqueado(estado, new Date(ahora.getTime() + 16 * 60_000))).toBe(false);
   });
 });
