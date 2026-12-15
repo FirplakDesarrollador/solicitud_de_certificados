@@ -37,6 +37,9 @@ export async function enviarSolicitud(
   if (sesion?.rol !== "proveedor") {
     return { estado: "error", mensaje: "Tu sesión terminó. Vuelve a ingresar para continuar." };
   }
+  if (sesion.cambiarClave) {
+    return { estado: "error", mensaje: "Antes de descargar certificados debes cambiar tu clave inicial." };
+  }
   const valores = {
     nit: sesion.nit,
     correo: String(formulario.get("correo") ?? ""),

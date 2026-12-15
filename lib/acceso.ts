@@ -2,7 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { estaBloqueado, trasFallo } from "./bloqueo";
-import { HASH_SENUELO, verificarClave } from "./claves";
+import { HASH_SENUELO } from "./claves";
 import { obtenerDb } from "./db";
 import { COOKIE_SESION, crearSesion, DURACION_SESION, leerSesion, secretoValido, type DatosSesion, type Sesion } from "./sesion";
 
@@ -37,38 +37,57 @@ export async function cerrarSesionActual(): Promise<void> {
   (await cookies()).delete(COOKIE_SESION);
 }
 
-export type ResultadoIngreso = "ok" | "invalido" | "bloqueado";
+export type ResultadoIngreso =
+  | { tipo: "ok"; cambiarClave: boolean }
+  | { tipo: "invalido" }
+  | { tipo: "bloqueado" };
 
-/** Verifica NIT y clave contra solicitud_certificados.usuarios_proveedor. */
-export async function verificarProveedor(nit: string, clave: string): Promise<ResultadoIngreso> {
+const INVALIDO = { tipo: "invalido" } as const;
+const BLOQUEADO = { tipo: "bloqueado" } as const;
+
+function baseDeDatos() {
   secreto(); // sin secreto no hay cómo abrir la sesión: mejor avisar antes de tocar la base
   const db = obtenerDb();
   if (!db) throw new AccesoNoDisponible("Falta SUPABASE_DB_URL.");
+  return db;
+}
 
+/** Verifica NIT y clave contra solicitud_certificados.usuarios_proveedor. */
+export async function verificarProveedor(nit: string, clave: string): Promise<ResultadoIngreso> {
+  const db = baseDeDatos();
+
+  // La clave se compara dentro de Postgres (bcrypt de pgcrypto); el hash nunca sale de la base.
   const [usuario] = await db<
-    { id: string; clave_hash: string; activo: boolean; intentos_fallidos: number; bloqueado_hasta: Date | null }[]
+    {
+      id: string;
+      activo: boolean;
+      intentos_fallidos: number;
+      bloqueado_hasta: Date | null;
+      debe_cambiar_clave: boolean;
+      correcta: boolean;
+    }[]
   >`
-    select id, clave_hash, activo, intentos_fallidos, bloqueado_hasta
+    select id, activo, intentos_fallidos, bloqueado_hasta, debe_cambiar_clave,
+           clave_hash = extensions.crypt(${clave}, clave_hash) as correcta
     from solicitud_certificados.usuarios_proveedor
     where nit = ${nit}
   `;
 
   if (!usuario) {
-    await verificarClave(clave, HASH_SENUELO); // tarda lo mismo exista o no el NIT
-    return "invalido";
+    await db`select extensions.crypt(${clave}, ${HASH_SENUELO})`; // tarda lo mismo exista o no el NIT
+    return INVALIDO;
   }
 
   const estado = { intentosFallidos: usuario.intentos_fallidos, bloqueadoHasta: usuario.bloqueado_hasta };
-  if (estaBloqueado(estado)) return "bloqueado";
+  if (estaBloqueado(estado)) return BLOQUEADO;
 
-  const correcta = await verificarClave(clave, usuario.clave_hash);
-  if (correcta && usuario.activo) {
+  if (usuario.correcta && usuario.activo) {
     await db`
       update solicitud_certificados.usuarios_proveedor
       set intentos_fallidos = 0, bloqueado_hasta = null, ultimo_ingreso_en = now()
       where id = ${usuario.id}
     `;
-    return "ok";
+    return { tipo: "ok", cambiarClave: usuario.debe_cambiar_clave };
   }
 
   const nuevo = trasFallo(estado);
@@ -77,7 +96,20 @@ export async function verificarProveedor(nit: string, clave: string): Promise<Re
     set intentos_fallidos = ${nuevo.intentosFallidos}, bloqueado_hasta = ${nuevo.bloqueadoHasta}
     where id = ${usuario.id}
   `;
-  return estaBloqueado(nuevo) ? "bloqueado" : "invalido";
+  return estaBloqueado(nuevo) ? BLOQUEADO : INVALIDO;
+}
+
+/** Guarda la clave nueva del proveedor (bcrypt en Postgres) y quita la obligación de cambiarla. */
+export async function guardarClaveProveedor(nit: string, nueva: string): Promise<boolean> {
+  const db = baseDeDatos();
+  const filas = await db`
+    update solicitud_certificados.usuarios_proveedor
+    set clave_hash = extensions.crypt(${nueva}, extensions.gen_salt('bf', 10)),
+        debe_cambiar_clave = false,
+        clave_cambiada_en = now()
+    where nit = ${nit} and activo
+  `;
+  return filas.count === 1;
 }
 
 /**

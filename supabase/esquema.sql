@@ -1,6 +1,6 @@
 -- Esquema de la app Solicitud de certificados.
--- Proyecto de Supabase previsto: "TH y TI". Aplícalo a mano (SQL Editor);
--- la app no ejecuta migraciones.
+-- Proyecto de Supabase: "Visitantes y proveedores" (zohdtksgxhbheaftgmsi),
+-- aplicado el 2026-12-15 junto con acceso.sql. La app no ejecuta migraciones.
 
 create schema if not exists solicitud_certificados;
 

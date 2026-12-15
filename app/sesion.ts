@@ -5,11 +5,14 @@ import {
   abrirSesion,
   AccesoNoDisponible,
   cerrarSesionActual,
+  guardarClaveProveedor,
   obtenerSesion,
   verificarAdmin,
   verificarProveedor,
 } from "@/lib/acceso";
 import { MINUTOS_BLOQUEO } from "@/lib/bloqueo";
+import { validarClaveNueva } from "@/lib/clave-nueva";
+import { RUTA_CAMBIAR_CLAVE } from "@/lib/sesion";
 import { normalizarNit } from "@/lib/solicitud";
 
 export type EstadoIngreso = { error?: string; usuario?: string };
@@ -22,19 +25,45 @@ export async function ingresarProveedor(_previo: EstadoIngreso, formulario: Form
   const nit = normalizarNit(escrito);
   if (!nit || !clave) return { usuario: escrito, error: "Escribe tu NIT y tu clave." };
 
+  let destino: string;
   try {
     const resultado = await verificarProveedor(nit, clave);
-    if (resultado === "bloqueado") {
+    if (resultado.tipo === "bloqueado") {
       return {
         usuario: escrito,
         error: `Por seguridad bloqueamos el ingreso de este NIT durante ${MINUTOS_BLOQUEO} minutos. Intenta más tarde.`,
       };
     }
-    if (resultado === "invalido") return { usuario: escrito, error: "El NIT o la clave no son correctos." };
-    await abrirSesion({ rol: "proveedor", nit });
+    if (resultado.tipo === "invalido") return { usuario: escrito, error: "El NIT o la clave no son correctos." };
+    await abrirSesion({ rol: "proveedor", nit, cambiarClave: resultado.cambiarClave });
+    destino = resultado.cambiarClave ? RUTA_CAMBIAR_CLAVE : "/";
   } catch (error) {
     console.error("Falló el ingreso de proveedor:", error instanceof AccesoNoDisponible ? error.message : error);
     return { usuario: escrito, error: NO_DISPONIBLE };
+  }
+  redirect(destino);
+}
+
+export type EstadoCambioClave = { error?: string };
+
+export async function cambiarClave(_previo: EstadoCambioClave, formulario: FormData): Promise<EstadoCambioClave> {
+  const sesion = await obtenerSesion();
+  if (sesion?.rol !== "proveedor") redirect("/ingresar");
+
+  const nueva = String(formulario.get("nueva") ?? "");
+  const confirmacion = String(formulario.get("confirmacion") ?? "");
+  const error = validarClaveNueva(nueva, confirmacion, sesion.nit);
+  if (error) return { error };
+
+  try {
+    if (!(await guardarClaveProveedor(sesion.nit, nueva))) {
+      await cerrarSesionActual();
+      return { error: "Tu usuario no está activo. Escríbenos si crees que es un error." };
+    }
+    await abrirSesion({ rol: "proveedor", nit: sesion.nit, cambiarClave: false });
+  } catch (e) {
+    console.error("No se pudo cambiar la clave:", e instanceof AccesoNoDisponible ? e.message : e);
+    return { error: "No pudimos guardar tu clave en este momento. Intenta de nuevo en unos minutos." };
   }
   redirect("/");
 }

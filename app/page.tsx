@@ -17,6 +17,7 @@ export default function Inicio() {
 async function Contenido() {
   const sesion = await obtenerSesion();
   if (sesion?.rol !== "proveedor") redirect(sesion?.rol === "admin" ? "/admin" : "/ingresar");
+  if (sesion.cambiarClave) redirect("/cambiar-clave");
 
   return (
     <>

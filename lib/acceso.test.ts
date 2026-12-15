@@ -1,30 +1,15 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { estaBloqueado, MAX_INTENTOS, trasFallo } from "./bloqueo";
-import { generarClave, HASH_SENUELO, hashearClave, verificarClave } from "./claves";
+import { validarClaveNueva } from "./clave-nueva";
+import { generarClave, HASH_SENUELO } from "./claves";
 import { crearSesion, destinoPara, leerSesion, secretoValido, type Sesion } from "./sesion";
 
 const SECRETO = "s".repeat(40);
 
 describe("claves", () => {
-  it("verifica la clave correcta y rechaza otra", async () => {
-    const hash = await hashearClave("Clave-Segura-2026");
-    expect(hash.startsWith("scrypt$16384$8$1$")).toBe(true);
-    expect(await verificarClave("Clave-Segura-2026", hash)).toBe(true);
-    expect(await verificarClave("clave-segura-2026", hash)).toBe(false);
-  });
-
-  it("dos hashes de la misma clave son distintos (sal propia)", async () => {
-    expect(await hashearClave("abc")).not.toBe(await hashearClave("abc"));
-  });
-
-  it("un hash mal formado nunca coincide", async () => {
-    expect(await verificarClave("x", "texto-plano")).toBe(false);
-    expect(await verificarClave("x", "scrypt$16384$8$1$AAAA$corto")).toBe(false);
-  });
-
-  it("el hash señuelo es válido y no coincide con claves comunes", async () => {
-    expect(await verificarClave("", HASH_SENUELO)).toBe(false);
-    expect(await verificarClave("123456", HASH_SENUELO)).toBe(false);
+  it("el hash señuelo es un bcrypt de costo 10 que pgcrypto acepta", () => {
+    expect(HASH_SENUELO).toMatch(/^\$2a\$10\$[./A-Za-z0-9]{53}$/);
   });
 
   it("genera claves del largo pedido sin caracteres confusos", () => {
@@ -32,14 +17,32 @@ describe("claves", () => {
     expect(clave).toHaveLength(16);
     expect(clave).not.toMatch(/[0O1lI]/);
   });
+
+  it("valida la clave nueva del proveedor", () => {
+    const nit = "900123456";
+    expect(validarClaveNueva("corta1", "corta1", nit)).toMatch(/al menos 8/);
+    expect(validarClaveNueva("900123456", "900123456", nit)).toMatch(/NIT/);
+    expect(validarClaveNueva("abc900123456", "abc900123456", nit)).toMatch(/NIT/);
+    expect(validarClaveNueva("solamenteletras", "solamenteletras", nit)).toMatch(/letras y números/);
+    expect(validarClaveNueva("12345678901", "12345678901", nit)).toMatch(/letras y números/);
+    expect(validarClaveNueva("Firplak2026", "Firplak2027", nit)).toMatch(/no coinciden/);
+    expect(validarClaveNueva("ñ".repeat(40) + "1", "ñ".repeat(40) + "1", nit)).toMatch(/demasiado larga/);
+    expect(validarClaveNueva("Firplak2026", "Firplak2026", nit)).toBeNull();
+  });
 });
 
 describe("sesión", () => {
   const ahora = Date.UTC(2026, 11, 15, 12);
 
   it("lee la sesión que firmó", () => {
-    const token = crearSesion({ rol: "proveedor", nit: "900123456" }, SECRETO, ahora);
-    expect(leerSesion(token, SECRETO, ahora)).toMatchObject({ rol: "proveedor", nit: "900123456" });
+    const token = crearSesion({ rol: "proveedor", nit: "900123456", cambiarClave: false }, SECRETO, ahora);
+    expect(leerSesion(token, SECRETO, ahora)).toMatchObject({ rol: "proveedor", nit: "900123456", cambiarClave: false });
+  });
+
+  it("una sesión de proveedor sin la marca obliga a cambiar la clave", () => {
+    const cuerpo = Buffer.from(JSON.stringify({ rol: "proveedor", nit: "900123456", exp: 9e9 })).toString("base64url");
+    const firma = createHmac("sha256", SECRETO).update(cuerpo).digest("base64url");
+    expect(leerSesion(`${cuerpo}.${firma}`, SECRETO, ahora)).toMatchObject({ cambiarClave: true });
   });
 
   it("rechaza otra firma, datos alterados o un token vencido", () => {
@@ -63,7 +66,8 @@ describe("sesión", () => {
 });
 
 describe("destinoPara", () => {
-  const proveedor: Sesion = { rol: "proveedor", nit: "900123456", exp: 0 };
+  const proveedor: Sesion = { rol: "proveedor", nit: "900123456", cambiarClave: false, exp: 0 };
+  const nuevo: Sesion = { ...proveedor, cambiarClave: true };
   const admin: Sesion = { rol: "admin", correo: "a@firplak.com", exp: 0 };
 
   it("sin sesión manda al ingreso que corresponde", () => {
@@ -77,6 +81,13 @@ describe("destinoPara", () => {
     expect(destinoPara("/", proveedor)).toEqual({ tipo: "seguir" });
     expect(destinoPara("/admin", proveedor)).toEqual({ tipo: "redirigir", a: "/admin/ingresar" });
     expect(destinoPara("/ingresar", proveedor)).toEqual({ tipo: "redirigir", a: "/" });
+  });
+
+  it("con la clave inicial solo puede ir a cambiarla", () => {
+    expect(destinoPara("/", nuevo)).toEqual({ tipo: "redirigir", a: "/cambiar-clave" });
+    expect(destinoPara("/cambiar-clave", nuevo)).toEqual({ tipo: "seguir" });
+    expect(destinoPara("/cambiar-clave", proveedor)).toEqual({ tipo: "redirigir", a: "/" });
+    expect(destinoPara("/cambiar-clave", null)).toEqual({ tipo: "redirigir", a: "/ingresar" });
   });
 
   it("un admin va a su panel", () => {

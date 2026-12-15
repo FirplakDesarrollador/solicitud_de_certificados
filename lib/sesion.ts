@@ -8,14 +8,17 @@ export const COOKIE_SESION = "sc_sesion";
 /** Duración de la sesión en segundos. */
 export const DURACION_SESION = { proveedor: 60 * 60 * 2, admin: 60 * 60 * 8 } as const;
 
+/** cambiarClave: el proveedor entró con la clave inicial y solo puede cambiarla. */
 export type Sesion =
-  | { rol: "proveedor"; nit: string; exp: number }
+  | { rol: "proveedor"; nit: string; cambiarClave: boolean; exp: number }
   | { rol: "admin"; correo: string; exp: number };
 
 /** Datos de la sesión sin vencimiento: el vencimiento lo pone crearSesion. */
 export type DatosSesion =
-  | { rol: "proveedor"; nit: string }
+  | { rol: "proveedor"; nit: string; cambiarClave: boolean }
   | { rol: "admin"; correo: string };
+
+export const RUTA_CAMBIAR_CLAVE = "/cambiar-clave";
 
 function firmar(datos: string, secreto: string): string {
   return createHmac("sha256", secreto).update(datos).digest("base64url");
@@ -51,7 +54,10 @@ export function leerSesion(token: string | undefined, secreto: string, ahoraMs =
   if (!s || typeof s !== "object") return null;
   const o = s as Record<string, unknown>;
   if (typeof o.exp !== "number" || o.exp * 1000 <= ahoraMs) return null;
-  if (o.rol === "proveedor" && typeof o.nit === "string") return { rol: "proveedor", nit: o.nit, exp: o.exp };
+  if (o.rol === "proveedor" && typeof o.nit === "string") {
+    // Ante la duda, obliga a cambiar la clave.
+    return { rol: "proveedor", nit: o.nit, cambiarClave: o.cambiarClave !== false, exp: o.exp };
+  }
   if (o.rol === "admin" && typeof o.correo === "string") return { rol: "admin", correo: o.correo, exp: o.exp };
   return null;
 }
@@ -73,7 +79,12 @@ export function destinoPara(ruta: string, sesion: Sesion | null): Destino {
   if (esAdmin) {
     return sesion?.rol === "admin" ? { tipo: "seguir" } : { tipo: "redirigir", a: "/admin/ingresar" };
   }
-  if (sesion?.rol === "proveedor") return { tipo: "seguir" };
+  if (sesion?.rol === "proveedor") {
+    const enCambio = ruta === RUTA_CAMBIAR_CLAVE;
+    if (sesion.cambiarClave && !enCambio) return { tipo: "redirigir", a: RUTA_CAMBIAR_CLAVE };
+    if (!sesion.cambiarClave && enCambio) return { tipo: "redirigir", a: "/" };
+    return { tipo: "seguir" };
+  }
   if (sesion?.rol === "admin") return { tipo: "redirigir", a: "/admin" };
   return { tipo: "redirigir", a: "/ingresar" };
 }
