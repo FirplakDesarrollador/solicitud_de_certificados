@@ -243,3 +243,68 @@ grant execute on function public.sc_registrar_solicitud(text, text, text, text, 
 grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;
 revoke all on function public.sc_solicitar_certificado(text, text, text, date, date) from public;
 grant execute on function public.sc_solicitar_certificado(text, text, text, date, date) to anon, authenticated;
+
+-- Certificado generado en SAP: la app arma el PDF con las retenciones de los asientos
+-- (U_HBT_*), lo sube como anexo (Attachments2, queda en la carpeta de anexos de SAP)
+-- y marca la solicitud. Aplicado el 2026-12-15.
+alter table solicitud_certificados.solicitudes
+  drop constraint solicitudes_estado_check,
+  add constraint solicitudes_estado_check
+    check (estado in ('pendiente', 'generada', 'sin_retenciones', 'enviada', 'fallida', 'descargada')),
+  add column if not exists anexo_sap integer,
+  add column if not exists total_retenido numeric(18, 2);
+
+-- Marca la solicitud pendiente del proveedor con el resultado de la generación en SAP.
+-- Solo su propia solicitud, con sesión vigente, y solo desde 'pendiente'.
+create or replace function public.sc_marcar_solicitud(
+  p_nit text, p_token text, p_id bigint, p_estado text,
+  p_archivo text default null, p_anexo integer default null, p_total numeric default null
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not solicitud_certificados.sesion_valida(p_nit, p_token) then
+    raise exception 'sesión no válida' using errcode = '42501';
+  end if;
+  if p_estado not in ('generada', 'sin_retenciones') then
+    raise exception 'estado no válido' using errcode = '22023';
+  end if;
+  update solicitud_certificados.solicitudes
+     set estado = p_estado, archivo_origen = p_archivo, anexo_sap = p_anexo, total_retenido = p_total
+   where id = p_id and nit = p_nit and estado = 'pendiente';
+  return found;
+end;
+$$;
+
+drop function if exists public.sc_listar_solicitudes(text, integer);
+
+create or replace function public.sc_listar_solicitudes(p_nit text default null, p_limite integer default 200)
+returns table (id bigint, nit text, correo text, card_name text, tipo text, estado text, creada_en timestamptz,
+               periodo_desde date, periodo_hasta date, archivo_origen text, anexo_sap integer, total_retenido numeric)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if (select auth.role()) is distinct from 'authenticated'
+     or coalesce((select auth.jwt() ->> 'is_anonymous'), 'false') = 'true' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return query
+    select s.id, s.nit, s.correo, s.card_name, s.tipo, s.estado, s.creada_en, s.periodo_desde, s.periodo_hasta,
+           s.archivo_origen, s.anexo_sap, s.total_retenido
+      from solicitud_certificados.solicitudes s
+     where p_nit is null or s.nit = p_nit
+     order by s.creada_en desc
+     limit least(greatest(coalesce(p_limite, 200), 1), 500);
+end;
+$$;
+
+revoke all on function public.sc_marcar_solicitud(text, text, bigint, text, text, integer, numeric) from public;
+grant execute on function public.sc_marcar_solicitud(text, text, bigint, text, text, integer, numeric) to anon, authenticated;
+revoke all on function public.sc_listar_solicitudes(text, integer) from public, anon;
+grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;

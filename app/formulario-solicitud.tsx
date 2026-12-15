@@ -14,6 +14,7 @@ export function FormularioSolicitud({ desde, hasta, hoy }: { desde: string; hast
   const [estado, accion, enviando] = useActionState(enviarSolicitud, estadoInicial);
 
   if (estado.estado === "registrada") {
+    const g = estado.generacion;
     return (
       <div role="status" className="flex flex-col gap-3 text-zinc-700">
         <span className="flex size-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700" aria-hidden>
@@ -22,12 +23,31 @@ export function FormularioSolicitud({ desde, hasta, hoy }: { desde: string; hast
           </svg>
         </span>
         <h2 className="text-xl font-semibold text-firplak">
-          {estado.existente ? "Ya tenías esta solicitud en curso" : "Recibimos tu solicitud"}
+          {g?.tipo === "generada"
+            ? "Tu certificado quedó generado"
+            : estado.existente
+              ? "Ya tenías esta solicitud en curso"
+              : "Recibimos tu solicitud"}
         </h2>
-        <p>
-          Vamos a generar en SAP tu certificado de retención del periodo <strong>{estado.periodo}</strong>. Cuando
-          esté listo lo enviaremos a <strong>{estado.correo}</strong>.
-        </p>
+        {g?.tipo === "generada" && (
+          <p>
+            Generamos en SAP tu certificado de retención del periodo <strong>{estado.periodo}</strong>, por un total
+            retenido de <strong>{g.total}</strong>. Quedó guardado en SAP (anexo <strong>{g.anexo}</strong>) y te lo
+            enviaremos a <strong>{estado.correo}</strong>.
+          </p>
+        )}
+        {g?.tipo === "sin_retenciones" && (
+          <p>
+            En SAP no hay retenciones en la fuente a tu nombre en el periodo <strong>{estado.periodo}</strong>, así que
+            no hay certificado que generar. Si crees que es un error, escríbenos con tu número de radicado.
+          </p>
+        )}
+        {(!g || g.tipo === "no_generada") && (
+          <p>
+            {g?.motivo ?? ""} Tu solicitud del periodo <strong>{estado.periodo}</strong> quedó registrada y la
+            generaremos en SAP; cuando esté lista la enviaremos a <strong>{estado.correo}</strong>.
+          </p>
+        )}
         <p className="text-sm text-zinc-500">
           Número de radicado: <strong className="text-zinc-900">{estado.radicado}</strong>
         </p>

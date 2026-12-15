@@ -2,7 +2,8 @@ import "server-only";
 import https from "node:https";
 import tls from "node:tls";
 
-// Conexión de solo lectura al Service Layer de SAP, solo en el servidor.
+// Conexión al Service Layer de SAP, solo en el servidor. Lee datos y solo escribe
+// anexos (Attachments2), que SAP guarda en su carpeta de anexos del servidor.
 // - Reutiliza la sesión hasta que vence: cada sesión ocupa una licencia en SAP.
 // - El servidor usa un certificado propio; se acepta solo si su huella coincide con SAP_CERT_SHA256.
 // - Nunca devuelve credenciales, cookies ni la dirección del servidor.
@@ -70,7 +71,14 @@ async function agenteDe(c: Config): Promise<https.Agent> {
 async function pedir(
   c: Config,
   ruta: string,
-  opciones: { method?: string; cuerpo?: string; cookie?: string } = {},
+  opciones: {
+    method?: string;
+    cuerpo?: string | Buffer;
+    tipo?: string;
+    cookie?: string;
+    encabezados?: Record<string, string>;
+    tiempoMs?: number;
+  } = {},
 ): Promise<Respuesta> {
   const agent = await agenteDe(c);
   return new Promise((resolver, rechazar) => {
@@ -79,13 +87,17 @@ async function pedir(
       {
         method: opciones.method ?? "GET",
         agent,
-        timeout: TIEMPO_LIMITE_MS,
+        timeout: opciones.tiempoMs ?? TIEMPO_LIMITE_MS,
         headers: {
           Accept: "application/json",
           ...(opciones.cuerpo
-            ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(opciones.cuerpo) }
+            ? {
+                "Content-Type": opciones.tipo ?? "application/json",
+                "Content-Length": Buffer.byteLength(opciones.cuerpo),
+              }
             : {}),
           ...(opciones.cookie ? { Cookie: opciones.cookie } : {}),
+          ...opciones.encabezados,
         },
       },
       (res) => {
@@ -118,15 +130,73 @@ async function iniciarSesion(c: Config) {
   return { cookie, vence: Date.now() + Math.max(1, minutos - 1) * 60_000 };
 }
 
-/** GET de solo lectura al Service Layer; reintenta una vez si la sesión venció. */
-export async function consultarSap<T>(ruta: string): Promise<T> {
+type Opciones = Parameters<typeof pedir>[2];
+
+/** Pide con la sesión vigente; si venció (401), inicia otra y reintenta una vez. */
+async function conSesion(ruta: string, opciones: Opciones = {}): Promise<Respuesta> {
   const c = config();
   if (!sesion || sesion.vence <= Date.now()) sesion = await iniciarSesion(c);
-  let r = await pedir(c, ruta, { cookie: sesion.cookie });
+  let r = await pedir(c, ruta, { ...opciones, cookie: sesion.cookie });
   if (r.status === 401) {
     sesion = await iniciarSesion(c);
-    r = await pedir(c, ruta, { cookie: sesion.cookie });
+    r = await pedir(c, ruta, { ...opciones, cookie: sesion.cookie });
   }
-  if (r.status !== 200) throw new ErrorSap(`SAP respondió ${r.status}.`);
+  return r;
+}
+
+function mensajeDe(r: Respuesta): string {
+  try {
+    const e = JSON.parse(r.texto) as { error?: { message?: { value?: string } } };
+    return e.error?.message?.value ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** GET de solo lectura al Service Layer. */
+export async function consultarSap<T>(ruta: string, tiempoMs?: number): Promise<T> {
+  const r = await conSesion(ruta, { tiempoMs });
+  if (r.status !== 200) throw new ErrorSap(`SAP respondió ${r.status}. ${mensajeDe(r)}`.trim());
   return JSON.parse(r.texto) as T;
+}
+
+/** GET de una colección completa, siguiendo las páginas que devuelve SAP. */
+export async function consultarSapTodo<T>(ruta: string, tiempoMs = 60_000, maxPaginas = 50): Promise<T[]> {
+  const filas: T[] = [];
+  let siguiente: string | undefined = ruta;
+  for (let i = 0; siguiente && i < maxPaginas; i++) {
+    const r = await conSesion(siguiente, { tiempoMs, encabezados: { Prefer: "odata.maxpagesize=100" } });
+    if (r.status !== 200) throw new ErrorSap(`SAP respondió ${r.status}. ${mensajeDe(r)}`.trim());
+    const datos = JSON.parse(r.texto) as { value: T[]; "odata.nextLink"?: string };
+    filas.push(...datos.value);
+    siguiente = datos["odata.nextLink"];
+  }
+  if (siguiente) throw new ErrorSap("La consulta a SAP trajo demasiadas páginas.");
+  return filas;
+}
+
+/**
+ * Sube un archivo como anexo de SAP (Attachments2). SAP lo copia en su carpeta de
+ * anexos del servidor. Devuelve el número del anexo (AbsoluteEntry).
+ */
+export async function subirAnexoSap(nombre: string, contenido: Uint8Array, tipo = "application/pdf"): Promise<number> {
+  if (!/^[\w.-]+$/.test(nombre)) throw new ErrorSap("Nombre de anexo no válido.");
+  const limite = `----certificado${Date.now().toString(16)}`;
+  const cuerpo = Buffer.concat([
+    Buffer.from(
+      `--${limite}\r\nContent-Disposition: form-data; name="files"; filename="${nombre}"\r\nContent-Type: ${tipo}\r\n\r\n`,
+    ),
+    Buffer.from(contenido),
+    Buffer.from(`\r\n--${limite}--\r\n`),
+  ]);
+  const r = await conSesion("Attachments2", {
+    method: "POST",
+    cuerpo,
+    tipo: `multipart/form-data; boundary=${limite}`,
+    tiempoMs: 60_000,
+  });
+  if (r.status !== 201 && r.status !== 200) {
+    throw new ErrorSap(`SAP no guardó el anexo (${r.status}). ${mensajeDe(r)}`.trim());
+  }
+  return (JSON.parse(r.texto) as { AbsoluteEntry: number }).AbsoluteEntry;
 }

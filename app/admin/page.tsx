@@ -18,6 +18,9 @@ type Fila = {
   creada_en: string;
   periodo_desde: string | null;
   periodo_hasta: string | null;
+  archivo_origen: string | null;
+  anexo_sap: number | null;
+  total_retenido: number | null;
 };
 
 /** "2026-01-01" → "01/01/2026" */
@@ -39,6 +42,8 @@ const ETIQUETA_ESTADO: Record<string, string> = {
   enviada: "Enviada por correo",
   fallida: "Descargada, falló el correo",
   pendiente: "Pendiente",
+  generada: "Generado en SAP",
+  sin_retenciones: "Sin retenciones en el periodo",
 };
 
 /** Lee las solicitudes con sc_listar_solicitudes, usando el token de Supabase Auth del admin. */
@@ -153,7 +158,16 @@ async function Contenido({ searchParams }: Pick<PageProps<"/admin">, "searchPara
                       : "—"}
                   </td>
                   <td className="px-4 py-3">{f.tipo ?? "—"}</td>
-                  <td className="whitespace-nowrap px-4 py-3">{ETIQUETA_ESTADO[f.estado] ?? f.estado}</td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    {ETIQUETA_ESTADO[f.estado] ?? f.estado}
+                    {f.anexo_sap != null && (
+                      <span className="block text-xs text-zinc-500" title={f.archivo_origen ?? undefined}>
+                        Anexo SAP {f.anexo_sap}
+                        {f.total_retenido != null &&
+                          ` · ${Number(f.total_retenido).toLocaleString("es-CO", { style: "currency", currency: "COP" })}`}
+                      </span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
