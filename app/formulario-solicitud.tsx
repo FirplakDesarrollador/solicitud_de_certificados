@@ -7,7 +7,7 @@ import type { CampoSolicitud } from "@/lib/solicitud";
 const estadoInicial: EstadoSolicitud = { estado: "inicial" };
 
 const claseCampo =
-  "w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-base outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-100";
+  "h-11 w-full rounded-lg border border-zinc-300 bg-white px-3.5 text-base text-zinc-900 shadow-xs outline-none transition placeholder:text-zinc-400 focus:border-firplak focus:ring-4 focus:ring-firplak/15";
 
 export function FormularioSolicitud() {
   const [estado, accion, enviando] = useActionState(enviarSolicitud, estadoInicial);
@@ -16,10 +16,15 @@ export function FormularioSolicitud() {
     return (
       <div
         role="status"
-        className="rounded-lg border border-emerald-300 bg-emerald-50 p-6 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100"
+        className="flex flex-col gap-3 text-zinc-700"
       >
-        <h2 className="text-xl font-semibold">Tu certificado está listo</h2>
-        <p className="mt-2">
+        <span className="flex size-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700" aria-hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="size-5">
+            <path d="M5 12.5l4.5 4.5L19 7.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+        <h2 className="text-xl font-semibold text-firplak">Tu certificado está listo</h2>
+        <p>
           El certificado de <strong>{estado.proveedor}</strong> se descargó en tu equipo.
           {estado.correoEnviado === true &&
             " También lo enviamos al correo que indicaste; si no lo ves, revisa el correo no deseado."}
@@ -30,14 +35,14 @@ export function FormularioSolicitud() {
           <DescargaCertificado nombre={estado.descarga.nombre} base64={estado.descarga.base64} />
         )}
         {estado.radicado && (
-          <p className="mt-3 text-sm">
-            Número de radicado: <strong>{estado.radicado}</strong>
+          <p className="text-sm text-zinc-500">
+            Número de radicado: <strong className="text-zinc-900">{estado.radicado}</strong>
           </p>
         )}
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="mt-4 ml-4 inline-block font-medium underline"
+          className="self-start text-sm font-medium text-firplak underline underline-offset-4 hover:text-firplak-oscuro"
         >
           Hacer otra solicitud
         </button>
@@ -54,7 +59,7 @@ export function FormularioSolicitud() {
       {estado.mensaje && (
         <p
           role="alert"
-          className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
           {estado.mensaje}
         </p>
@@ -63,7 +68,7 @@ export function FormularioSolicitud() {
       {error("nit") && (
         <p
           role="alert"
-          className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
         >
           {error("nit")}
         </p>
@@ -72,6 +77,7 @@ export function FormularioSolicitud() {
       <Campo
         etiqueta="Correo donde llega el certificado"
         nombre="correo"
+        ayuda="Te enviamos una copia del PDF a este correo."
         error={error("correo")}
       >
         <input
@@ -81,6 +87,7 @@ export function FormularioSolicitud() {
           autoComplete="email"
           required
           defaultValue={valor("correo")}
+          placeholder="nombre@empresa.com"
           className={claseCampo}
         />
       </Campo>
@@ -88,7 +95,7 @@ export function FormularioSolicitud() {
       <button
         type="submit"
         disabled={enviando}
-        className="self-start rounded-md bg-zinc-900 px-5 py-2.5 font-medium text-white transition-colors hover:bg-zinc-700 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+        className="h-11 rounded-lg bg-firplak px-6 font-medium text-white shadow-sm transition-colors hover:bg-firplak-oscuro focus-visible:ring-4 focus-visible:ring-firplak/25 focus-visible:outline-none disabled:opacity-60 sm:self-start"
       >
         {enviando ? "Generando…" : "Generar certificado"}
       </button>
@@ -117,7 +124,7 @@ function DescargaCertificado({ nombre, base64 }: { nombre: string; base64: strin
       ref={enlace}
       href={url}
       download={nombre}
-      className="mt-4 inline-flex items-center rounded-md bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800"
+      className="inline-flex h-11 items-center self-start rounded-lg bg-firplak px-5 font-medium text-white shadow-sm transition-colors hover:bg-firplak-oscuro"
     >
       Descargar certificado
     </a>
@@ -139,13 +146,13 @@ function Campo({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={nombre} className="text-sm font-medium">
+      <label htmlFor={nombre} className="text-sm font-medium text-zinc-800">
         {etiqueta}
       </label>
       {children}
-      {ayuda && !error && <p className="text-sm text-zinc-500 dark:text-zinc-400">{ayuda}</p>}
+      {ayuda && !error && <p className="text-sm text-zinc-500">{ayuda}</p>}
       {error && (
-        <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+        <p className="text-sm text-red-600" role="alert">
           {error}
         </p>
       )}

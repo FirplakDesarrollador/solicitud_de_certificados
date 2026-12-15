@@ -1,16 +1,30 @@
+import type { Metadata } from "next";
+import Image from "next/image";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { obtenerSesion } from "@/lib/acceso";
 import { BotonSalir } from "./boton-salir";
 import { FormularioSolicitud } from "./formulario-solicitud";
 
+export const metadata: Metadata = { title: "Certificado de retención · Certificados Firplak" };
+
+/** Portal del proveedor: siempre en tema claro, con los colores de Firplak. */
 export default function Inicio() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-8 px-6 py-16">
-      <Suspense fallback={<p className="text-zinc-500">Cargando…</p>}>
+    <div className="flex min-h-full flex-1 flex-col bg-zinc-100 text-zinc-900 [color-scheme:light]">
+      <Suspense fallback={<Cargando />}>
         <Contenido />
       </Suspense>
-    </main>
+    </div>
+  );
+}
+
+function Cargando() {
+  return (
+    <>
+      <div className="h-16 bg-firplak" />
+      <p className="mx-auto mt-16 text-zinc-500">Cargando…</p>
+    </>
   );
 }
 
@@ -21,17 +35,61 @@ async function Contenido() {
 
   return (
     <>
-      <header className="flex flex-col gap-2">
-        <div className="flex items-start justify-between gap-4">
-          <h1 className="text-3xl font-semibold tracking-tight">Solicitud de certificados</h1>
-          <BotonSalir />
+      <header className="bg-firplak text-white">
+        <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-4 px-6">
+          <Image
+            src="/brand/firplak-eslogan-negativo.png"
+            alt="Firplak, inspirando hogares"
+            width={536}
+            height={142}
+            priority
+            className="h-auto w-32"
+          />
+          <div className="flex items-center gap-5 text-sm">
+            <span className="hidden text-white/70 sm:inline">
+              NIT <strong className="font-semibold text-white">{sesion.nit}</strong>
+            </span>
+            <BotonSalir className="rounded-lg border border-white/25 px-3 py-1.5 font-medium text-white transition-colors hover:bg-white/10 focus-visible:ring-4 focus-visible:ring-white/25 focus-visible:outline-none" />
+          </div>
         </div>
-        <p className="text-zinc-600 dark:text-zinc-400">
-          NIT <strong className="text-zinc-900 dark:text-zinc-100">{sesion.nit}</strong>. Escribe el correo
-          donde quieres recibir el certificado.
-        </p>
       </header>
-      <FormularioSolicitud />
+
+      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-8 px-6 py-12">
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-semibold tracking-[0.18em] text-firplak/70 uppercase">Portal de proveedores</p>
+          <h1 className="text-3xl font-semibold tracking-tight text-firplak">Certificado de retención</h1>
+          <p className="max-w-2xl text-zinc-600">
+            Genera el certificado de tu empresa (NIT <strong className="text-zinc-900">{sesion.nit}</strong>). Se
+            descarga en tu equipo y también te lo enviamos al correo que indiques.
+          </p>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          <section className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8">
+            <FormularioSolicitud />
+          </section>
+
+          <aside className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-6 text-sm shadow-sm">
+            <h2 className="font-semibold text-firplak">¿Cómo funciona?</h2>
+            <ol className="flex flex-col gap-4">
+              {[
+                "Escribe el correo donde quieres recibir el certificado.",
+                "Pulsa «Generar certificado»: lo buscamos con tu NIT.",
+                "El PDF se descarga en tu equipo y llega a tu correo.",
+              ].map((paso, i) => (
+                <li key={paso} className="flex gap-3">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-firplak/10 text-xs font-semibold text-firplak">
+                    {i + 1}
+                  </span>
+                  <span className="text-zinc-600">{paso}</span>
+                </li>
+              ))}
+            </ol>
+          </aside>
+        </div>
+      </main>
+
+      <footer className="py-6 text-center text-xs text-zinc-500">Portal exclusivo para proveedores de Firplak.</footer>
     </>
   );
 }
