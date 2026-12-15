@@ -3,8 +3,19 @@
 import { useActionState } from "react";
 import { ingresarAdmin, ingresarProveedor, type EstadoIngreso } from "./sesion";
 
-const claseCampo =
-  "w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-base outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-100";
+export const claseCampoIngreso =
+  "h-11 w-full rounded-lg border border-zinc-300 bg-white px-3.5 text-base text-zinc-900 shadow-xs outline-none transition placeholder:text-zinc-400 focus:border-firplak focus:ring-4 focus:ring-firplak/15";
+
+export const claseBotonIngreso =
+  "h-11 w-full rounded-lg bg-firplak font-medium text-white shadow-sm transition-colors hover:bg-firplak-oscuro focus-visible:ring-4 focus-visible:ring-firplak/25 focus-visible:outline-none disabled:opacity-60";
+
+export function AlertaIngreso({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+      {children}
+    </p>
+  );
+}
 
 export function FormularioIngreso({ tipo }: { tipo: "proveedor" | "admin" }) {
   const [estado, accion, ingresando] = useActionState<EstadoIngreso, FormData>(
@@ -15,17 +26,10 @@ export function FormularioIngreso({ tipo }: { tipo: "proveedor" | "admin" }) {
 
   return (
     <form action={accion} className="flex flex-col gap-5" key={estado.usuario ?? ""}>
-      {estado.error && (
-        <p
-          role="alert"
-          className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200"
-        >
-          {estado.error}
-        </p>
-      )}
+      {estado.error && <AlertaIngreso>{estado.error}</AlertaIngreso>}
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="usuario" className="text-sm font-medium">
+        <label htmlFor="usuario" className="text-sm font-medium text-zinc-800">
           {esAdmin ? "Correo" : "NIT"}
         </label>
         <input
@@ -34,18 +38,17 @@ export function FormularioIngreso({ tipo }: { tipo: "proveedor" | "admin" }) {
           type={esAdmin ? "email" : "text"}
           inputMode={esAdmin ? "email" : "numeric"}
           autoComplete="username"
+          placeholder={esAdmin ? "nombre@firplak.com" : "900123456"}
           required
           autoFocus
           defaultValue={estado.usuario ?? ""}
-          className={claseCampo}
+          className={claseCampoIngreso}
         />
-        {!esAdmin && (
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">Sin puntos ni dígito de verificación.</p>
-        )}
+        {!esAdmin && <p className="text-xs text-zinc-500">Sin puntos ni dígito de verificación.</p>}
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="clave" className="text-sm font-medium">
+        <label htmlFor="clave" className="text-sm font-medium text-zinc-800">
           Clave
         </label>
         <input
@@ -54,15 +57,11 @@ export function FormularioIngreso({ tipo }: { tipo: "proveedor" | "admin" }) {
           type="password"
           autoComplete="current-password"
           required
-          className={claseCampo}
+          className={claseCampoIngreso}
         />
       </div>
 
-      <button
-        type="submit"
-        disabled={ingresando}
-        className="self-start rounded-md bg-zinc-900 px-5 py-2.5 font-medium text-white transition-colors hover:bg-zinc-700 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
-      >
+      <button type="submit" disabled={ingresando} className={claseBotonIngreso}>
         {ingresando ? "Ingresando…" : "Ingresar"}
       </button>
     </form>
