@@ -60,16 +60,14 @@ export function FormularioSolicitud() {
         </p>
       )}
 
-      <Campo etiqueta="NIT" nombre="nit" ayuda="Sin puntos. Puedes incluir el dígito de verificación, por ejemplo 900123456-7." error={error("nit")}>
-        <input
-          id="nit"
-          name="nit"
-          inputMode="numeric"
-          required
-          defaultValue={valor("nit")}
-          className={claseCampo}
-        />
-      </Campo>
+      {error("nit") && (
+        <p
+          role="alert"
+          className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+        >
+          {error("nit")}
+        </p>
+      )}
 
       <Campo
         etiqueta="Correo donde llega el certificado"

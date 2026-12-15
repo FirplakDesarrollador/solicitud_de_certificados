@@ -1,5 +1,6 @@
 "use server";
 
+import { obtenerSesion } from "@/lib/acceso";
 import { buscarCertificado, type CertificadoEncontrado } from "@/lib/certificados";
 import { correoConfigurado, enviarCertificado } from "@/lib/correo";
 import { obtenerDb } from "@/lib/db";
@@ -31,8 +32,13 @@ export async function enviarSolicitud(
   _previo: EstadoSolicitud,
   formulario: FormData,
 ): Promise<EstadoSolicitud> {
+  // El NIT sale de la sesión, nunca del formulario: cada proveedor solo ve lo suyo.
+  const sesion = await obtenerSesion();
+  if (sesion?.rol !== "proveedor") {
+    return { estado: "error", mensaje: "Tu sesión terminó. Vuelve a ingresar para continuar." };
+  }
   const valores = {
-    nit: String(formulario.get("nit") ?? ""),
+    nit: sesion.nit,
     correo: String(formulario.get("correo") ?? ""),
   };
 
