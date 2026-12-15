@@ -21,6 +21,7 @@ type Fila = {
   archivo_origen: string | null;
   anexo_sap: number | null;
   total_retenido: number | null;
+  ruta_certificado: string | null;
 };
 
 /** "2026-01-01" → "01/01/2026" */
@@ -42,7 +43,7 @@ const ETIQUETA_ESTADO: Record<string, string> = {
   enviada: "Enviada por correo",
   fallida: "Descargada, falló el correo",
   pendiente: "Pendiente",
-  generada: "Generado en SAP",
+  generada: "Generado",
   sin_retenciones: "Sin retenciones en el periodo",
 };
 
@@ -160,12 +161,23 @@ async function Contenido({ searchParams }: Pick<PageProps<"/admin">, "searchPara
                   <td className="px-4 py-3">{f.tipo ?? "—"}</td>
                   <td className="whitespace-nowrap px-4 py-3">
                     {ETIQUETA_ESTADO[f.estado] ?? f.estado}
-                    {f.anexo_sap != null && (
-                      <span className="block text-xs text-zinc-500" title={f.archivo_origen ?? undefined}>
-                        Anexo SAP {f.anexo_sap}
-                        {f.total_retenido != null &&
-                          ` · ${Number(f.total_retenido).toLocaleString("es-CO", { style: "currency", currency: "COP" })}`}
+                    {f.total_retenido != null && f.estado === "generada" && (
+                      <span className="block text-xs text-zinc-500">
+                        {Number(f.total_retenido).toLocaleString("es-CO", {
+                          style: "currency",
+                          currency: "COP",
+                          minimumFractionDigits: 2,
+                        })}
                       </span>
+                    )}
+                    {f.ruta_certificado && (
+                      <a
+                        href={`/admin/certificado/${f.id}`}
+                        className="block text-xs font-medium text-firplak underline underline-offset-2"
+                        title={f.archivo_origen ?? undefined}
+                      >
+                        Descargar PDF
+                      </a>
                     )}
                   </td>
                 </tr>

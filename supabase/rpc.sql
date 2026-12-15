@@ -308,3 +308,111 @@ revoke all on function public.sc_marcar_solicitud(text, text, bigint, text, text
 grant execute on function public.sc_marcar_solicitud(text, text, bigint, text, text, integer, numeric) to anon, authenticated;
 revoke all on function public.sc_listar_solicitudes(text, integer) from public, anon;
 grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;
+
+-- El PDF se guarda en Supabase Storage (bucket privado) en vez de SAP. Aplicado el 2026-12-15.
+-- Bucket privado para los PDF de los certificados. Sin políticas: solo el servidor
+-- de la app (llave de servicio) lee y escribe. Máximo 5 MB, solo PDF.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('certificados_retencion', 'certificados_retencion', false, 5242880, array['application/pdf'])
+on conflict (id) do nothing;
+
+alter table solicitud_certificados.solicitudes add column if not exists ruta_certificado text;
+
+-- Marca la solicitud con el resultado: 'generada' con la ruta del PDF en Storage,
+-- o 'sin_retenciones'. Solo la del propio proveedor, con sesión vigente y desde 'pendiente'.
+drop function if exists public.sc_marcar_solicitud(text, text, bigint, text, text, integer, numeric);
+
+create or replace function public.sc_marcar_solicitud(
+  p_nit text, p_token text, p_id bigint, p_estado text,
+  p_archivo text default null, p_ruta text default null, p_total numeric default null
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not solicitud_certificados.sesion_valida(p_nit, p_token) then
+    raise exception 'sesión no válida' using errcode = '42501';
+  end if;
+  if p_estado not in ('generada', 'sin_retenciones') then
+    raise exception 'estado no válido' using errcode = '22023';
+  end if;
+  if p_estado = 'generada' and (p_ruta is null or p_ruta not like p_nit || '/%') then
+    raise exception 'ruta no válida' using errcode = '22023';
+  end if;
+  update solicitud_certificados.solicitudes
+     set estado = p_estado, archivo_origen = p_archivo, ruta_certificado = p_ruta, total_retenido = p_total
+   where id = p_id and nit = p_nit and estado = 'pendiente';
+  return found;
+end;
+$$;
+
+-- Ruta del PDF de una solicitud generada del propio proveedor (sesión vigente).
+create or replace function public.sc_ruta_certificado_proveedor(p_nit text, p_token text, p_id bigint)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not solicitud_certificados.sesion_valida(p_nit, p_token) then
+    raise exception 'sesión no válida' using errcode = '42501';
+  end if;
+  return (select s.ruta_certificado from solicitud_certificados.solicitudes s
+           where s.id = p_id and s.nit = p_nit and s.estado = 'generada');
+end;
+$$;
+
+-- Ruta del PDF de cualquier solicitud, para administración (usuario de Supabase Auth no anónimo).
+create or replace function public.sc_ruta_certificado_admin(p_id bigint)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if (select auth.role()) is distinct from 'authenticated'
+     or coalesce((select auth.jwt() ->> 'is_anonymous'), 'false') = 'true' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return (select s.ruta_certificado from solicitud_certificados.solicitudes s where s.id = p_id);
+end;
+$$;
+
+drop function if exists public.sc_listar_solicitudes(text, integer);
+
+create or replace function public.sc_listar_solicitudes(p_nit text default null, p_limite integer default 200)
+returns table (id bigint, nit text, correo text, card_name text, tipo text, estado text, creada_en timestamptz,
+               periodo_desde date, periodo_hasta date, archivo_origen text, anexo_sap integer, total_retenido numeric,
+               ruta_certificado text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if (select auth.role()) is distinct from 'authenticated'
+     or coalesce((select auth.jwt() ->> 'is_anonymous'), 'false') = 'true' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return query
+    select s.id, s.nit, s.correo, s.card_name, s.tipo, s.estado, s.creada_en, s.periodo_desde, s.periodo_hasta,
+           s.archivo_origen, s.anexo_sap, s.total_retenido, s.ruta_certificado
+      from solicitud_certificados.solicitudes s
+     where p_nit is null or s.nit = p_nit
+     order by s.creada_en desc
+     limit least(greatest(coalesce(p_limite, 200), 1), 500);
+end;
+$$;
+
+revoke all on function public.sc_marcar_solicitud(text, text, bigint, text, text, text, numeric) from public;
+grant execute on function public.sc_marcar_solicitud(text, text, bigint, text, text, text, numeric) to anon, authenticated;
+revoke all on function public.sc_ruta_certificado_proveedor(text, text, bigint) from public;
+grant execute on function public.sc_ruta_certificado_proveedor(text, text, bigint) to anon, authenticated;
+revoke all on function public.sc_ruta_certificado_admin(bigint) from public, anon;
+grant execute on function public.sc_ruta_certificado_admin(bigint) to authenticated;
+revoke all on function public.sc_listar_solicitudes(text, integer) from public, anon;
+grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;

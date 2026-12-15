@@ -30,11 +30,18 @@ export function FormularioSolicitud({ desde, hasta, hoy }: { desde: string; hast
               : "Recibimos tu solicitud"}
         </h2>
         {g?.tipo === "generada" && (
-          <p>
-            Generamos en SAP tu certificado de retención del periodo <strong>{estado.periodo}</strong>, por un total
-            retenido de <strong>{g.total}</strong>. Quedó guardado en SAP (anexo <strong>{g.anexo}</strong>) y te lo
-            enviaremos a <strong>{estado.correo}</strong>.
-          </p>
+          <>
+            <p>
+              Generamos con los datos de SAP tu certificado de retención del periodo <strong>{estado.periodo}</strong>,
+              por un total retenido de <strong>{g.total}</strong>.
+            </p>
+            <a
+              href={`/certificado/${g.id}`}
+              className="inline-flex h-11 items-center self-start rounded-lg bg-firplak px-6 font-medium text-white shadow-sm transition-colors hover:bg-firplak-oscuro focus-visible:ring-4 focus-visible:ring-firplak/25 focus-visible:outline-none"
+            >
+              Descargar certificado (PDF)
+            </a>
+          </>
         )}
         {g?.tipo === "sin_retenciones" && (
           <p>
@@ -44,8 +51,8 @@ export function FormularioSolicitud({ desde, hasta, hoy }: { desde: string; hast
         )}
         {(!g || g.tipo === "no_generada") && (
           <p>
-            {g?.motivo ?? ""} Tu solicitud del periodo <strong>{estado.periodo}</strong> quedó registrada y la
-            generaremos en SAP; cuando esté lista la enviaremos a <strong>{estado.correo}</strong>.
+            {g?.motivo ?? ""} Tu solicitud del periodo <strong>{estado.periodo}</strong> quedó registrada. Intenta
+            de nuevo en unos minutos o escríbenos con tu número de radicado.
           </p>
         )}
         <p className="text-sm text-zinc-500">

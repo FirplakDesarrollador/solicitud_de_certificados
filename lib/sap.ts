@@ -2,8 +2,7 @@ import "server-only";
 import https from "node:https";
 import tls from "node:tls";
 
-// Conexión al Service Layer de SAP, solo en el servidor. Lee datos y solo escribe
-// anexos (Attachments2), que SAP guarda en su carpeta de anexos del servidor.
+// Conexión al Service Layer de SAP, solo en el servidor y solo de lectura.
 // - Reutiliza la sesión hasta que vence: cada sesión ocupa una licencia en SAP.
 // - El servidor usa un certificado propio; se acepta solo si su huella coincide con SAP_CERT_SHA256.
 // - Nunca devuelve credenciales, cookies ni la dirección del servidor.
@@ -173,30 +172,4 @@ export async function consultarSapTodo<T>(ruta: string, tiempoMs = 60_000, maxPa
   }
   if (siguiente) throw new ErrorSap("La consulta a SAP trajo demasiadas páginas.");
   return filas;
-}
-
-/**
- * Sube un archivo como anexo de SAP (Attachments2). SAP lo copia en su carpeta de
- * anexos del servidor. Devuelve el número del anexo (AbsoluteEntry).
- */
-export async function subirAnexoSap(nombre: string, contenido: Uint8Array, tipo = "application/pdf"): Promise<number> {
-  if (!/^[\w.-]+$/.test(nombre)) throw new ErrorSap("Nombre de anexo no válido.");
-  const limite = `----certificado${Date.now().toString(16)}`;
-  const cuerpo = Buffer.concat([
-    Buffer.from(
-      `--${limite}\r\nContent-Disposition: form-data; name="files"; filename="${nombre}"\r\nContent-Type: ${tipo}\r\n\r\n`,
-    ),
-    Buffer.from(contenido),
-    Buffer.from(`\r\n--${limite}--\r\n`),
-  ]);
-  const r = await conSesion("Attachments2", {
-    method: "POST",
-    cuerpo,
-    tipo: `multipart/form-data; boundary=${limite}`,
-    tiempoMs: 60_000,
-  });
-  if (r.status !== 201 && r.status !== 200) {
-    throw new ErrorSap(`SAP no guardó el anexo (${r.status}). ${mensajeDe(r)}`.trim());
-  }
-  return (JSON.parse(r.texto) as { AbsoluteEntry: number }).AbsoluteEntry;
 }

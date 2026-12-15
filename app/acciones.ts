@@ -1,16 +1,15 @@
 "use server";
 
 import { esSesionVencida, obtenerSesion } from "@/lib/acceso";
+import { guardarCertificado, rutaCertificado } from "@/lib/almacen";
 import { EMPRESA_FIRPLAK, generarPdfCertificado } from "@/lib/certificado-pdf";
 import { datosCertificado } from "@/lib/certificado-sap";
-import { subirAnexoSap } from "@/lib/sap";
 import { llamarRpc } from "@/lib/supabase";
 import { formatearRadicado, hoyEnColombia, validarSolicitud, type CampoSolicitud } from "@/lib/solicitud";
 
-// Al pedir el certificado: se registra la solicitud (pendiente), se calculan en SAP las
-// retenciones del NIT en el periodo, se arma el PDF y se guarda en SAP como anexo
-// (Attachments2: queda en la carpeta de anexos del servidor de SAP). El PDF no se
-// entrega en la página.
+// Al pedir el certificado: se registra la solicitud (pendiente), se calculan en SAP
+// (solo lectura) las retenciones del NIT en el periodo, se arma el PDF y se guarda en
+// Supabase Storage (bucket privado). Se descarga por /certificado/<id>.
 
 export type EstadoSolicitud = {
   estado: "inicial" | "error" | "registrada";
@@ -25,7 +24,7 @@ export type EstadoSolicitud = {
   existente?: boolean;
   /** Resultado de la generación en SAP. */
   generacion?:
-    | { tipo: "generada"; archivo: string; anexo: number; total: string }
+    | { tipo: "generada"; id: number; archivo: string; total: string }
     | { tipo: "sin_retenciones" }
     | { tipo: "no_generada"; motivo: string };
 };
@@ -90,7 +89,7 @@ export async function enviarSolicitud(
 }
 
 /**
- * Genera el certificado con los datos de SAP y lo guarda en SAP como anexo.
+ * Genera el certificado con los datos de SAP y lo guarda en Supabase Storage.
  * Si algo falla, la solicitud queda pendiente para generarla después.
  */
 async function generarEnSap(s: {
@@ -121,25 +120,24 @@ async function generarEnSap(s: {
       ciudadConsignacion: process.env.CIUDAD_CONSIGNACION?.trim() || "MEDELLÍN",
     });
     const archivo = `CertRetencion_${s.nit}_${s.desde}_a_${s.hasta}_${s.radicado}.pdf`;
-    const anexo = await subirAnexoSap(archivo, pdf);
-    await marcar(s, { p_estado: "generada", p_archivo: archivo, p_anexo: anexo, p_total: total }).catch((e) =>
-      console.error(`El certificado quedó en SAP (anexo ${anexo}), pero no se pudo marcar la solicitud:`, e),
-    );
+    const ruta = rutaCertificado(s.nit, archivo);
+    await guardarCertificado(ruta, pdf);
+    await marcar(s, { p_estado: "generada", p_archivo: archivo, p_ruta: ruta, p_total: total });
     return {
       tipo: "generada",
+      id: s.id,
       archivo,
-      anexo,
-      total: total.toLocaleString("es-CO", { style: "currency", currency: "COP" }),
+      total: total.toLocaleString("es-CO", { style: "currency", currency: "COP", minimumFractionDigits: 2 }),
     };
   } catch (error) {
-    console.error(`No se pudo generar el certificado de la solicitud ${s.radicado} en SAP:`, error);
-    return { tipo: "no_generada", motivo: "No pudimos generarlo en SAP en este momento." };
+    console.error(`No se pudo generar el certificado de la solicitud ${s.radicado}:`, error);
+    return { tipo: "no_generada", motivo: "No pudimos generarlo en este momento." };
   }
 }
 
 function marcar(
   s: { id: number; nit: string; token: string },
-  datos: { p_estado: "generada" | "sin_retenciones"; p_archivo?: string; p_anexo?: number; p_total?: number },
+  datos: { p_estado: "generada" | "sin_retenciones"; p_archivo?: string; p_ruta?: string; p_total?: number },
 ) {
   return llamarRpc<boolean>("sc_marcar_solicitud", { p_nit: s.nit, p_token: s.token, p_id: s.id, ...datos });
 }
