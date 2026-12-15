@@ -62,8 +62,8 @@ async function Contenido() {
           <p className="text-xs font-semibold tracking-[0.18em] text-firplak/70 uppercase">Portal de proveedores</p>
           <h1 className="text-3xl font-semibold tracking-tight text-firplak">Certificado de retención</h1>
           <p className="max-w-2xl text-zinc-600">
-            Genera el certificado de tu empresa (NIT <strong className="text-zinc-900">{sesion.nit}</strong>) para el
-            periodo que necesites. Se descarga en tu equipo y también te lo enviamos al correo que indiques.
+            Solicita el certificado de tu empresa (NIT <strong className="text-zinc-900">{sesion.nit}</strong>) para el
+            periodo que necesites. Lo generamos en SAP y te lo enviamos al correo que indiques.
           </p>
         </div>
 
@@ -78,8 +78,8 @@ async function Contenido() {
               {[
                 "Elige el periodo: por defecto, del 1 de enero a hoy.",
                 "Escribe el correo donde quieres recibir el certificado.",
-                "Pulsa «Generar certificado»: lo buscamos con tu NIT y ese periodo.",
-                "El PDF se descarga en tu equipo y llega a tu correo.",
+                "Pulsa «Solicitar certificado» y guarda tu número de radicado.",
+                "Generamos el certificado en SAP y te llega al correo.",
               ].map((paso, i) => (
                 <li key={paso} className="flex gap-3">
                   <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-firplak/10 text-xs font-semibold text-firplak">

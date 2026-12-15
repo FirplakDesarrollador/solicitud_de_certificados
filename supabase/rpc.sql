@@ -153,6 +153,59 @@ begin
 end;
 $$;
 
+-- Solicitudes pendientes: el proveedor pide el certificado de un periodo y queda
+-- registrado para generarlo en SAP. Los datos del PDF se llenan cuando se genere.
+-- Aplicado el 2026-12-15.
+alter table solicitud_certificados.solicitudes
+  alter column card_code drop not null,
+  alter column archivo_origen drop not null,
+  alter column paginas drop not null;
+
+create unique index if not exists solicitudes_pendiente_unica_idx
+  on solicitud_certificados.solicitudes (nit, periodo_desde, periodo_hasta)
+  where estado = 'pendiente';
+
+-- Registra la solicitud pendiente del proveedor con sesión vigente. Si ya hay una
+-- pendiente del mismo NIT y periodo, la reutiliza. Devuelve {id, existente}.
+create or replace function public.sc_solicitar_certificado(
+  p_nit text, p_token text, p_correo text, p_desde date, p_hasta date
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id bigint;
+  v_nombre text;
+begin
+  if not solicitud_certificados.sesion_valida(p_nit, p_token) then
+    raise exception 'sesión no válida' using errcode = '42501';
+  end if;
+  if p_desde is null or p_hasta is null or p_desde > p_hasta or p_hasta > current_date + 1 then
+    raise exception 'periodo no válido' using errcode = '22023';
+  end if;
+  if coalesce(p_correo, '') !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' then
+    raise exception 'correo no válido' using errcode = '22023';
+  end if;
+
+  update solicitud_certificados.solicitudes
+     set correo = lower(p_correo)
+   where nit = p_nit and estado = 'pendiente'
+     and periodo_desde = p_desde and periodo_hasta = p_hasta
+  returning id into v_id;
+  if found then
+    return jsonb_build_object('id', v_id, 'existente', true);
+  end if;
+
+  select nombre into v_nombre from solicitud_certificados.usuarios_proveedor where nit = p_nit;
+  insert into solicitud_certificados.solicitudes (nit, correo, card_name, estado, periodo_desde, periodo_hasta)
+  values (p_nit, lower(p_correo), coalesce(v_nombre, p_nit), 'pendiente', p_desde, p_hasta)
+  returning id into v_id;
+  return jsonb_build_object('id', v_id, 'existente', false);
+end;
+$$;
+
 -- Solicitudes para el panel de administración: solo usuarios de Supabase Auth.
 create or replace function public.sc_listar_solicitudes(p_nit text default null, p_limite integer default 200)
 returns table (id bigint, nit text, correo text, card_name text, tipo text, estado text, creada_en timestamptz,
@@ -188,3 +241,5 @@ grant execute on function public.sc_cambiar_clave(text, text, text) to anon, aut
 grant execute on function public.sc_cerrar_sesion(text, text) to anon, authenticated;
 grant execute on function public.sc_registrar_solicitud(text, text, text, text, text, text, text, text, text, date, date) to anon, authenticated;
 grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;
+revoke all on function public.sc_solicitar_certificado(text, text, text, date, date) from public;
+grant execute on function public.sc_solicitar_certificado(text, text, text, date, date) to anon, authenticated;
