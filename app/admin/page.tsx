@@ -16,7 +16,15 @@ type Fila = {
   tipo: string | null;
   estado: string;
   creada_en: string;
+  periodo_desde: string | null;
+  periodo_hasta: string | null;
 };
+
+/** "2026-01-01" → "01/01/2026" */
+function fechaCorta(iso: string): string {
+  const [a, m, d] = iso.split("-");
+  return `${d}/${m}/${a}`;
+}
 
 const LIMITE = 200;
 
@@ -126,6 +134,7 @@ async function Contenido({ searchParams }: Pick<PageProps<"/admin">, "searchPara
                 <th className="px-4 py-3 font-medium">NIT</th>
                 <th className="px-4 py-3 font-medium">Proveedor</th>
                 <th className="px-4 py-3 font-medium">Correo</th>
+                <th className="px-4 py-3 font-medium">Periodo</th>
                 <th className="px-4 py-3 font-medium">Tipo</th>
                 <th className="px-4 py-3 font-medium">Estado</th>
               </tr>
@@ -138,6 +147,11 @@ async function Contenido({ searchParams }: Pick<PageProps<"/admin">, "searchPara
                   <td className="px-4 py-3">{f.nit}</td>
                   <td className="px-4 py-3">{f.card_name}</td>
                   <td className="px-4 py-3">{f.correo}</td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    {f.periodo_desde && f.periodo_hasta
+                      ? `${fechaCorta(f.periodo_desde)} – ${fechaCorta(f.periodo_hasta)}`
+                      : "—"}
+                  </td>
                   <td className="px-4 py-3">{f.tipo ?? "—"}</td>
                   <td className="whitespace-nowrap px-4 py-3">{ETIQUETA_ESTADO[f.estado] ?? f.estado}</td>
                 </tr>

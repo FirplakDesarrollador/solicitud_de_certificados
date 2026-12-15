@@ -2,6 +2,9 @@ export type Solicitud = {
   /** NIT sin puntos ni dígito de verificación. */
   nit: string;
   correo: string;
+  /** Periodo pedido, en fechas ISO (AAAA-MM-DD). */
+  desde: string;
+  hasta: string;
 };
 
 export type CampoSolicitud = keyof Solicitud;
@@ -11,6 +14,27 @@ export type ResultadoValidacion =
   | { ok: false; errores: Partial<Record<CampoSolicitud, string>> };
 
 const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Primer día que se puede pedir: certificados más viejos no están en SAP. */
+const FECHA_MINIMA = "2015-01-01";
+
+/** ¿Es una fecha real en formato AAAA-MM-DD? (rechaza 2026-02-30) */
+export function fechaValida(valor: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toISOString().slice(0, 10) === valor;
+}
+
+/** Fecha de hoy en Colombia, en formato AAAA-MM-DD. */
+export function hoyEnColombia(ahora = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(ahora);
+}
+
+/** Periodo por defecto: del 1 de enero del año en curso hasta hoy. */
+export function periodoPorDefecto(hoy: string): { desde: string; hasta: string } {
+  return { desde: `${hoy.slice(0, 4)}-01-01`, hasta: hoy };
+}
 
 const PESOS_DIAN = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
 
@@ -47,6 +71,7 @@ export function formatearRadicado(id: string | number): string {
 
 export function validarSolicitud(
   entrada: Partial<Record<CampoSolicitud, unknown>>,
+  hoy = hoyEnColombia(),
 ): ResultadoValidacion {
   const texto = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const nit = normalizarNit(texto(entrada.nit));
@@ -57,6 +82,16 @@ export function validarSolicitud(
     errores.nit = "Revisa el NIT: escríbelo sin puntos y, si incluyes el dígito de verificación, que sea el correcto.";
   if (!CORREO.test(correo)) errores.correo = "Escribe un correo válido.";
 
+  const desde = texto(entrada.desde);
+  const hasta = texto(entrada.hasta);
+  if (!fechaValida(desde)) errores.desde = "Escribe la fecha inicial.";
+  else if (desde < FECHA_MINIMA) errores.desde = "La fecha inicial no puede ser anterior a 2015.";
+  if (!fechaValida(hasta)) errores.hasta = "Escribe la fecha final.";
+  else if (hasta > hoy) errores.hasta = "La fecha final no puede ser posterior a hoy.";
+  if (!errores.desde && !errores.hasta && desde > hasta) {
+    errores.hasta = "La fecha final debe ser igual o posterior a la inicial.";
+  }
+
   if (!nit || Object.keys(errores).length > 0) return { ok: false, errores };
-  return { ok: true, datos: { nit, correo } };
+  return { ok: true, datos: { nit, correo, desde, hasta } };
 }

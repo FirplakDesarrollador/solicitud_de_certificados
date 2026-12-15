@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { agruparCertificados, certificadosDelNit, contieneNit } from "./certificados-texto";
+import {
+  agruparCertificados,
+  certificadosDelNit,
+  contieneNit,
+  lineasDePagina,
+  periodoDe,
+  periodoDentro,
+} from "./certificados-texto";
 
 // Texto con el mismo desorden que entrega el lector de PDF (datos ficticios).
 const pagina = (nit: string, pag: string) => `Empresa Ejemplo S.A.S
@@ -61,5 +68,41 @@ describe("certificadosDelNit", () => {
   });
   it("no devuelve nada si el NIT no está", () => {
     expect(certificadosDelNit(paginas, "123456789", "890927404")).toEqual([]);
+  });
+});
+
+describe("periodo del certificado", () => {
+  // Posiciones reales del PDF de Heinsohn: el valor va 2 puntos más abajo que su etiqueta.
+  const fragmentos = [
+    { x: 18, y: 636, texto: "Año Gravable:" },
+    { x: 114, y: 638, texto: "2026" },
+    { x: 18, y: 624, texto: "Fecha Inicial:" },
+    { x: 114, y: 626, texto: "01/01/2026" },
+    { x: 252, y: 624, texto: "Fecha Final:" },
+    { x: 336, y: 626, texto: "14/12/2026" },
+    { x: 471, y: 624, texto: "Fecha de Expedición:" },
+    { x: 556, y: 624, texto: "14/12/2026" },
+    { x: 18, y: 612, texto: "Retención efectuada a:" },
+  ];
+
+  it("rearma las líneas por posición", () => {
+    expect(lineasDePagina(fragmentos).split("\n")).toEqual([
+      "Año Gravable: 2026",
+      "Fecha Inicial: 01/01/2026 Fecha Final: 14/12/2026 Fecha de Expedición: 14/12/2026",
+      "Retención efectuada a:",
+    ]);
+  });
+
+  it("lee la fecha inicial y final", () => {
+    expect(periodoDe(lineasDePagina(fragmentos))).toEqual({ inicial: "2026-01-01", final: "2026-12-14" });
+    expect(periodoDe("sin fechas")).toBeNull();
+  });
+
+  it("acepta solo certificados cuyo periodo cae dentro del rango", () => {
+    const p = { inicial: "2026-01-01", final: "2026-12-14" };
+    expect(periodoDentro(p, "2026-01-01", "2026-12-15")).toBe(true);
+    expect(periodoDentro(p, "2026-01-01", "2026-12-14")).toBe(true);
+    expect(periodoDentro(p, "2026-01-01", "2026-06-30")).toBe(false);
+    expect(periodoDentro(p, "2025-01-01", "2025-12-31")).toBe(false);
   });
 });

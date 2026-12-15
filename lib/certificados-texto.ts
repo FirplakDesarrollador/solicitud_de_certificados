@@ -46,3 +46,50 @@ export function certificadosDelNit(paginas: string[], nit: string, nitEmpresa: s
   if (nit === nitEmpresa) return [];
   return agruparCertificados(paginas).filter((c) => contieneNit(paginas[c.paginas[0]], nit));
 }
+
+/** Un fragmento de texto del PDF con su posición en la página (puntos, origen abajo a la izquierda). */
+export type FragmentoPdf = { x: number; y: number; texto: string };
+
+/**
+ * Rearma las líneas de una página según la posición de cada fragmento. En el PDF de
+ * Heinsohn el valor queda un par de puntos más abajo que su etiqueta, así que dos
+ * fragmentos a menos de `tolerancia` puntos de altura van en la misma línea.
+ */
+export function lineasDePagina(fragmentos: FragmentoPdf[], tolerancia = 4): string {
+  const ordenados = fragmentos.filter((f) => f.texto.trim()).sort((a, b) => b.y - a.y);
+  const filas: { y: number; partes: FragmentoPdf[] }[] = [];
+  for (const f of ordenados) {
+    const fila = filas.at(-1);
+    if (fila && fila.y - f.y <= tolerancia) fila.partes.push(f);
+    else filas.push({ y: f.y, partes: [f] });
+  }
+  return filas
+    .map((fila) =>
+      fila.partes
+        .sort((a, b) => a.x - b.x)
+        .map((p) => p.texto.trim())
+        .join(" "),
+    )
+    .join("\n");
+}
+
+/** Periodo del certificado, en fechas ISO (AAAA-MM-DD). */
+export type Periodo = { inicial: string; final: string };
+
+const FECHA = String.raw`(\d{2})/(\d{2})/(\d{4})`;
+
+function fechaIso(m: RegExpExecArray | null): string | null {
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+}
+
+/** Lee "Fecha Inicial" y "Fecha Final" de las líneas de la primera página del certificado. */
+export function periodoDe(lineas: string): Periodo | null {
+  const inicial = fechaIso(new RegExp(`Fecha\\s+Inicial:\\s*${FECHA}`, "i").exec(lineas));
+  const final = fechaIso(new RegExp(`Fecha\\s+Final:\\s*${FECHA}`, "i").exec(lineas));
+  return inicial && final ? { inicial, final } : null;
+}
+
+/** ¿El periodo del certificado cae completo dentro del rango pedido? */
+export function periodoDentro(periodo: Periodo, desde: string, hasta: string): boolean {
+  return periodo.inicial >= desde && periodo.final <= hasta;
+}

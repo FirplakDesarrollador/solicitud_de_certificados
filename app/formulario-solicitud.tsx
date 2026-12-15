@@ -9,7 +9,8 @@ const estadoInicial: EstadoSolicitud = { estado: "inicial" };
 const claseCampo =
   "h-11 w-full rounded-lg border border-zinc-300 bg-white px-3.5 text-base text-zinc-900 shadow-xs outline-none transition placeholder:text-zinc-400 focus:border-firplak focus:ring-4 focus:ring-firplak/15";
 
-export function FormularioSolicitud() {
+/** `desde`/`hasta`: periodo por defecto; `hoy`: fecha máxima. Todas en formato AAAA-MM-DD. */
+export function FormularioSolicitud({ desde, hasta, hoy }: { desde: string; hasta: string; hoy: string }) {
   const [estado, accion, enviando] = useActionState(enviarSolicitud, estadoInicial);
 
   if (estado.estado === "enviada") {
@@ -25,7 +26,14 @@ export function FormularioSolicitud() {
         </span>
         <h2 className="text-xl font-semibold text-firplak">Tu certificado está listo</h2>
         <p>
-          El certificado de <strong>{estado.proveedor}</strong> se descargó en tu equipo.
+          El certificado de <strong>{estado.proveedor}</strong>
+          {estado.periodo && (
+            <>
+              {" "}
+              del periodo <strong>{estado.periodo}</strong>
+            </>
+          )}{" "}
+          se descargó en tu equipo.
           {estado.correoEnviado === true &&
             " También lo enviamos al correo que indicaste; si no lo ves, revisa el correo no deseado."}
           {estado.correoEnviado === false &&
@@ -73,6 +81,40 @@ export function FormularioSolicitud() {
           {error("nit")}
         </p>
       )}
+
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="text-sm font-medium text-zinc-800">Periodo del certificado</legend>
+        <div className="mt-1.5 grid gap-4 sm:grid-cols-2">
+          <Campo etiqueta="Fecha desde" nombre="desde" error={error("desde")} secundario>
+            <input
+              id="desde"
+              name="desde"
+              type="date"
+              required
+              min="2015-01-01"
+              max={hoy}
+              defaultValue={valor("desde") || desde}
+              className={claseCampo}
+            />
+          </Campo>
+          <Campo etiqueta="Fecha hasta" nombre="hasta" error={error("hasta")} secundario>
+            <input
+              id="hasta"
+              name="hasta"
+              type="date"
+              required
+              min="2015-01-01"
+              max={hoy}
+              defaultValue={valor("hasta") || hasta}
+              className={claseCampo}
+            />
+          </Campo>
+        </div>
+        <p className="text-sm text-zinc-500">
+          Entregamos el certificado cuyo periodo esté dentro de estas fechas. Para el año completo usa del 1 de enero
+          al 31 de diciembre.
+        </p>
+      </fieldset>
 
       <Campo
         etiqueta="Correo donde llega el certificado"
@@ -136,17 +178,20 @@ function Campo({
   nombre,
   ayuda,
   error,
+  secundario = false,
   children,
 }: {
   etiqueta: string;
   nombre: string;
   ayuda?: string;
   error?: string;
+  /** Etiqueta más discreta, para campos agrupados bajo un título. */
+  secundario?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={nombre} className="text-sm font-medium text-zinc-800">
+      <label htmlFor={nombre} className={secundario ? "text-sm text-zinc-600" : "text-sm font-medium text-zinc-800"}>
         {etiqueta}
       </label>
       {children}

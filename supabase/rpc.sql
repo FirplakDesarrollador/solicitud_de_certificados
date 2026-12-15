@@ -124,10 +124,16 @@ as $$
      and token_hash = encode(extensions.digest(coalesce(p_token, ''), 'sha256'), 'hex');
 $$;
 
+-- Periodo (Fecha Inicial / Fecha Final) del certificado entregado. Aplicado el 2026-12-15.
+alter table solicitud_certificados.solicitudes
+  add column if not exists periodo_desde date,
+  add column if not exists periodo_hasta date;
+
 -- Registra una solicitud del proveedor con sesión vigente. Devuelve el id.
 create or replace function public.sc_registrar_solicitud(
   p_nit text, p_token text, p_correo text, p_card_code text, p_card_name text,
-  p_archivo_origen text, p_paginas text, p_tipo text, p_estado text
+  p_archivo_origen text, p_paginas text, p_tipo text, p_estado text,
+  p_desde date default null, p_hasta date default null
 )
 returns bigint
 language plpgsql
@@ -140,8 +146,8 @@ begin
     raise exception 'sesión no válida' using errcode = '42501';
   end if;
   insert into solicitud_certificados.solicitudes
-    (nit, correo, card_code, card_name, archivo_origen, paginas, tipo, estado)
-  values (p_nit, p_correo, p_card_code, p_card_name, p_archivo_origen, p_paginas, p_tipo, p_estado)
+    (nit, correo, card_code, card_name, archivo_origen, paginas, tipo, estado, periodo_desde, periodo_hasta)
+  values (p_nit, p_correo, p_card_code, p_card_name, p_archivo_origen, p_paginas, p_tipo, p_estado, p_desde, p_hasta)
   returning id into v_id;
   return v_id;
 end;
@@ -149,7 +155,8 @@ $$;
 
 -- Solicitudes para el panel de administración: solo usuarios de Supabase Auth.
 create or replace function public.sc_listar_solicitudes(p_nit text default null, p_limite integer default 200)
-returns table (id bigint, nit text, correo text, card_name text, tipo text, estado text, creada_en timestamptz)
+returns table (id bigint, nit text, correo text, card_name text, tipo text, estado text, creada_en timestamptz,
+               periodo_desde date, periodo_hasta date)
 language plpgsql
 stable
 security definer
@@ -161,7 +168,7 @@ begin
     raise exception 'no autorizado' using errcode = '42501';
   end if;
   return query
-    select s.id, s.nit, s.correo, s.card_name, s.tipo, s.estado, s.creada_en
+    select s.id, s.nit, s.correo, s.card_name, s.tipo, s.estado, s.creada_en, s.periodo_desde, s.periodo_hasta
       from solicitud_certificados.solicitudes s
      where p_nit is null or s.nit = p_nit
      order by s.creada_en desc
@@ -174,10 +181,10 @@ revoke all on function solicitud_certificados.sesion_valida(text, text) from pub
 revoke all on function public.sc_ingresar_proveedor(text, text) from public;
 revoke all on function public.sc_cambiar_clave(text, text, text) from public;
 revoke all on function public.sc_cerrar_sesion(text, text) from public;
-revoke all on function public.sc_registrar_solicitud(text, text, text, text, text, text, text, text, text) from public;
+revoke all on function public.sc_registrar_solicitud(text, text, text, text, text, text, text, text, text, date, date) from public;
 revoke all on function public.sc_listar_solicitudes(text, integer) from public, anon;
 grant execute on function public.sc_ingresar_proveedor(text, text) to anon, authenticated;
 grant execute on function public.sc_cambiar_clave(text, text, text) to anon, authenticated;
 grant execute on function public.sc_cerrar_sesion(text, text) to anon, authenticated;
-grant execute on function public.sc_registrar_solicitud(text, text, text, text, text, text, text, text, text) to anon, authenticated;
+grant execute on function public.sc_registrar_solicitud(text, text, text, text, text, text, text, text, text, date, date) to anon, authenticated;
 grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;

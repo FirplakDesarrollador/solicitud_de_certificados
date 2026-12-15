@@ -3,6 +3,7 @@ import Image from "next/image";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { obtenerSesion } from "@/lib/acceso";
+import { hoyEnColombia, periodoPorDefecto } from "@/lib/solicitud";
 import { BotonSalir } from "./boton-salir";
 import { FormularioSolicitud } from "./formulario-solicitud";
 
@@ -32,6 +33,8 @@ async function Contenido() {
   const sesion = await obtenerSesion();
   if (sesion?.rol !== "proveedor") redirect(sesion?.rol === "admin" ? "/admin" : "/ingresar");
   if (sesion.cambiarClave) redirect("/cambiar-clave");
+  const hoy = hoyEnColombia();
+  const periodo = periodoPorDefecto(hoy);
 
   return (
     <>
@@ -59,22 +62,23 @@ async function Contenido() {
           <p className="text-xs font-semibold tracking-[0.18em] text-firplak/70 uppercase">Portal de proveedores</p>
           <h1 className="text-3xl font-semibold tracking-tight text-firplak">Certificado de retención</h1>
           <p className="max-w-2xl text-zinc-600">
-            Genera el certificado de tu empresa (NIT <strong className="text-zinc-900">{sesion.nit}</strong>). Se
-            descarga en tu equipo y también te lo enviamos al correo que indiques.
+            Genera el certificado de tu empresa (NIT <strong className="text-zinc-900">{sesion.nit}</strong>) para el
+            periodo que necesites. Se descarga en tu equipo y también te lo enviamos al correo que indiques.
           </p>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <section className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8">
-            <FormularioSolicitud />
+            <FormularioSolicitud desde={periodo.desde} hasta={periodo.hasta} hoy={hoy} />
           </section>
 
           <aside className="flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-6 text-sm shadow-sm">
             <h2 className="font-semibold text-firplak">¿Cómo funciona?</h2>
             <ol className="flex flex-col gap-4">
               {[
+                "Elige el periodo: por defecto, del 1 de enero a hoy.",
                 "Escribe el correo donde quieres recibir el certificado.",
-                "Pulsa «Generar certificado»: lo buscamos con tu NIT.",
+                "Pulsa «Generar certificado»: lo buscamos con tu NIT y ese periodo.",
                 "El PDF se descarga en tu equipo y llega a tu correo.",
               ].map((paso, i) => (
                 <li key={paso} className="flex gap-3">

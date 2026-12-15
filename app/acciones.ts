@@ -1,7 +1,7 @@
 "use server";
 
 import { obtenerSesion } from "@/lib/acceso";
-import { buscarCertificado, type CertificadoEncontrado } from "@/lib/certificados";
+import { buscarCertificado, type CertificadoEncontrado, type ResultadoBusqueda } from "@/lib/certificados";
 import { correoConfigurado, enviarCertificado } from "@/lib/correo";
 import { llamarRpc } from "@/lib/supabase";
 import { consultarSap } from "@/lib/sap";
@@ -20,6 +20,8 @@ export type EstadoSolicitud = {
   valores?: Partial<Record<CampoSolicitud, string>>;
   radicado?: string;
   proveedor?: string;
+  /** Periodo del certificado entregado, por ejemplo "01/01/2026 al 14/12/2026". */
+  periodo?: string;
   /** PDF del certificado para descargar en la página (base64). */
   descarga?: { nombre: string; base64: string };
   /** true: se envió; false: falló el envío; null: no hay correo configurado. */
@@ -43,6 +45,8 @@ export async function enviarSolicitud(
   const valores = {
     nit: sesion.nit,
     correo: String(formulario.get("correo") ?? ""),
+    desde: String(formulario.get("desde") ?? ""),
+    hasta: String(formulario.get("hasta") ?? ""),
   };
 
   const resultado = validarSolicitud(valores);
@@ -69,9 +73,10 @@ export async function enviarSolicitud(
     };
   }
 
-  let certificado: CertificadoEncontrado | null;
+  const { desde, hasta } = resultado.datos;
+  let busqueda: ResultadoBusqueda;
   try {
-    certificado = await buscarCertificado(resultado.datos.nit);
+    busqueda = await buscarCertificado(resultado.datos.nit, desde, hasta);
   } catch (error) {
     console.error("No se pudo leer la carpeta de certificados:", error);
     return {
@@ -80,7 +85,7 @@ export async function enviarSolicitud(
       mensaje: "No pudimos buscar tu certificado en este momento. Intenta de nuevo en unos minutos.",
     };
   }
-  if (!certificado) {
+  if (busqueda.tipo === "no_existe") {
     return {
       estado: "error",
       valores,
@@ -89,9 +94,18 @@ export async function enviarSolicitud(
       },
     };
   }
+  if (busqueda.tipo === "otro_periodo") {
+    const lista = busqueda.disponibles.map((p) => `${fechaCorta(p.inicial)} al ${fechaCorta(p.final)}`).join("; ");
+    return {
+      estado: "error",
+      valores,
+      mensaje: `No hay un certificado de ${fechaCorta(desde)} al ${fechaCorta(hasta)}. Tenemos estos periodos para tu NIT: ${lista}. Ajusta las fechas para que lo incluyan.`,
+    };
+  }
+  const certificado = busqueda.certificado;
 
   const socio = socios[0];
-  const nombreArchivo = `Certificado_${resultado.datos.nit}.pdf`;
+  const nombreArchivo = `Certificado_${resultado.datos.nit}_${certificado.periodo.inicial}_a_${certificado.periodo.final}.pdf`;
 
   // El certificado siempre se entrega como descarga; el correo es adicional.
   let correoEnviado: boolean | null = null;
@@ -121,10 +135,17 @@ export async function enviarSolicitud(
   return {
     estado: "enviada",
     radicado,
+    periodo: `${fechaCorta(certificado.periodo.inicial)} al ${fechaCorta(certificado.periodo.final)}`,
     proveedor: socio.CardName,
     correoEnviado,
     descarga: { nombre: nombreArchivo, base64: Buffer.from(certificado.pdf).toString("base64") },
   };
+}
+
+/** "2026-01-01" → "01/01/2026" */
+function fechaCorta(iso: string): string {
+  const [a, m, d] = iso.split("-");
+  return `${d}/${m}/${a}`;
 }
 
 // Consultas exactas, una por forma del NIT: con "or" o "startswith" SAP tarda minutos.
@@ -157,6 +178,8 @@ async function guardarSolicitud(
     p_paginas: certificado.paginas.map((p) => p + 1).join(","),
     p_tipo: certificado.tipo,
     p_estado: correoEnviado === true ? "enviada" : correoEnviado === false ? "fallida" : "descargada",
+    p_desde: certificado.periodo.inicial,
+    p_hasta: certificado.periodo.final,
   });
   return formatearRadicado(id);
 }
