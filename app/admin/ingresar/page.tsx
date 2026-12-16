@@ -10,7 +10,7 @@ export default function IngresoAdmin() {
       etiqueta="Administración"
       pie="Acceso restringido al equipo de Firplak."
       titulo="Ingreso para el equipo Firplak"
-      descripcion="Entra con tu usuario de Supabase para ver quién ha descargado certificados."
+      descripcion="Entra con tu usuario de Supabase para ver las solicitudes, las descargas y los proveedores."
     >
       <FormularioIngreso tipo="admin" />
     </MarcoIngreso>

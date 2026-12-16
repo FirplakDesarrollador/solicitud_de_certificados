@@ -19,9 +19,14 @@ export type EstadoIngreso = { error?: string; usuario?: string };
 
 const NO_DISPONIBLE = "El ingreso no está disponible en este momento. Intenta de nuevo más tarde.";
 
+/**
+ * Ingreso del portal. Con un NIT entra el proveedor; con un correo entra el equipo de
+ * Firplak con su usuario de Supabase Auth y va al panel de administración.
+ */
 export async function ingresarProveedor(_previo: EstadoIngreso, formulario: FormData): Promise<EstadoIngreso> {
   const escrito = String(formulario.get("nit") ?? "").trim();
   const clave = String(formulario.get("clave") ?? "");
+  if (escrito.includes("@")) return ingresarConCorreo(escrito.toLowerCase(), clave);
   const nit = normalizarNit(escrito);
   if (!nit || !clave) return { usuario: escrito, error: "Escribe tu NIT y tu clave." };
 
@@ -77,6 +82,11 @@ export async function cambiarClave(_previo: EstadoCambioClave, formulario: FormD
 export async function ingresarAdmin(_previo: EstadoIngreso, formulario: FormData): Promise<EstadoIngreso> {
   const correo = String(formulario.get("correo") ?? "").trim().toLowerCase();
   const clave = String(formulario.get("clave") ?? "");
+  return ingresarConCorreo(correo, clave);
+}
+
+/** Ingreso con usuario de Supabase Auth: abre la sesión de administración. */
+async function ingresarConCorreo(correo: string, clave: string): Promise<EstadoIngreso> {
   if (!correo || !clave) return { usuario: correo, error: "Escribe tu correo y tu clave." };
 
   try {

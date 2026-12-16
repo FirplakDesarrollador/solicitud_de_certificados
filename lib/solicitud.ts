@@ -13,7 +13,7 @@ export type ResultadoValidacion =
   | { ok: true; datos: Solicitud }
   | { ok: false; errores: Partial<Record<CampoSolicitud, string>> };
 
-const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Primer día que se puede pedir: certificados más viejos no están en SAP. */
 const FECHA_MINIMA = "2015-01-01";

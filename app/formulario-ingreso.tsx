@@ -30,13 +30,13 @@ export function FormularioIngreso({ tipo }: { tipo: "proveedor" | "admin" }) {
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor="usuario" className="text-sm font-medium text-zinc-800">
-          {esAdmin ? "Correo" : "NIT"}
+          {esAdmin ? "Correo" : "NIT o correo"}
         </label>
         <input
           id="usuario"
           name={esAdmin ? "correo" : "nit"}
           type={esAdmin ? "email" : "text"}
-          inputMode={esAdmin ? "email" : "numeric"}
+          inputMode={esAdmin ? "email" : "text"}
           autoComplete="username"
           placeholder={esAdmin ? "nombre@firplak.com" : "900123456"}
           required
@@ -44,7 +44,11 @@ export function FormularioIngreso({ tipo }: { tipo: "proveedor" | "admin" }) {
           defaultValue={estado.usuario ?? ""}
           className={claseCampoIngreso}
         />
-        {!esAdmin && <p className="text-xs text-zinc-500">Sin puntos ni dígito de verificación.</p>}
+        {!esAdmin && (
+          <p className="text-xs text-zinc-500">
+            NIT sin puntos ni dígito de verificación. Si eres del equipo Firplak, usa tu correo.
+          </p>
+        )}
       </div>
 
       <div className="flex flex-col gap-1.5">
