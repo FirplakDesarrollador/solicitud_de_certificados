@@ -10,8 +10,8 @@ import { formatearRadicado, hoyEnColombia, validarSolicitud, type CampoSolicitud
 
 // Al pedir el certificado: se registra la solicitud (pendiente), se calculan en SAP
 // (solo lectura) las retenciones del NIT en el periodo, se arma el PDF y se guarda en
-// Supabase Storage (bucket privado). Se descarga por /certificado/<id> y, si hay
-// SMTP configurado, se envía al correo que indicó el proveedor.
+// Supabase Storage (bucket privado). Se descarga por /certificado/<id> y, si el flujo
+// de Power Automate está configurado, se envía al correo que indicó el proveedor.
 
 export type EstadoSolicitud = {
   estado: "inicial" | "error" | "registrada";

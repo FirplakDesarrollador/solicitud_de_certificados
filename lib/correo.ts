@@ -1,31 +1,28 @@
 import "server-only";
-import nodemailer, { type Transporter } from "nodemailer";
 
-// Envío de correos por SMTP, solo en el servidor. Las credenciales vienen del entorno.
+// Envío del certificado por correo mediante el flujo de Power Automate
+// "Solicitud de certificados - Enviar certificado por correo" (disparador HTTP).
+// La URL del flujo lleva su firma de acceso: es un secreto. Va solo en
+// POWER_AUTOMATE_CERTIFICADOS_WEBHOOK (.env.local) y nunca se imprime ni se registra.
 
 export class ErrorCorreo extends Error {}
 
-let transporte: Transporter | null = null;
+const TIEMPO_LIMITE_MS = 30_000;
 
-/** ¿Hay datos de SMTP? Si no, el certificado solo se entrega como descarga. */
-export function correoConfigurado(): boolean {
-  return ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "CORREO_REMITENTE"].every((n) => process.env[n]?.trim());
+function urlFlujo(): URL | null {
+  const valor = process.env.POWER_AUTOMATE_CERTIFICADOS_WEBHOOK?.trim();
+  if (!valor) return null;
+  try {
+    const url = new URL(valor);
+    return url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
 }
 
-function configurar(): { transporte: Transporter; remitente: string } {
-  const falta = ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "CORREO_REMITENTE"].filter(
-    (n) => !process.env[n]?.trim(),
-  );
-  if (falta.length) throw new ErrorCorreo(`Faltan variables de correo: ${falta.join(", ")}.`);
-  const puerto = Number(process.env.SMTP_PORT || 587);
-  transporte ??= nodemailer.createTransport({
-    host: process.env.SMTP_HOST!.trim(),
-    port: puerto,
-    secure: puerto === 465, // 587 usa STARTTLS
-    requireTLS: puerto !== 465,
-    auth: { user: process.env.SMTP_USER!.trim(), pass: process.env.SMTP_PASSWORD! },
-  });
-  return { transporte, remitente: process.env.CORREO_REMITENTE!.trim() };
+/** ¿Está configurado el flujo? Si no, el certificado solo se entrega como descarga. */
+export function correoConfigurado(): boolean {
+  return urlFlujo() !== null;
 }
 
 export type DatosCorreoCertificado = {
@@ -57,15 +54,44 @@ export function contenidoCorreo(d: Omit<DatosCorreoCertificado, "para" | "pdf" |
   return { asunto, texto: parrafos.join("\n\n"), html };
 }
 
+/** Cuerpo JSON que espera el flujo de Power Automate. */
+export function cuerpoFlujo(d: DatosCorreoCertificado) {
+  const { asunto, html } = contenidoCorreo(d);
+  return {
+    pdf: Buffer.from(d.pdf).toString("base64"),
+    comentario: html,
+    titulo: asunto,
+    correo: d.para,
+    nombreArchivo: d.nombreArchivo,
+  };
+}
+
+/**
+ * Pide al flujo que envíe el correo. Power Automate responde 202 cuando acepta la
+ * solicitud; el envío en sí se ve en el historial del flujo.
+ * Los errores nunca incluyen la URL del flujo.
+ */
 export async function enviarCertificado(d: DatosCorreoCertificado): Promise<void> {
-  const { transporte, remitente } = configurar();
-  const { asunto, texto, html } = contenidoCorreo(d);
-  await transporte.sendMail({
-    from: remitente,
-    to: d.para,
-    subject: asunto,
-    text: texto,
-    html,
-    attachments: [{ filename: d.nombreArchivo, content: Buffer.from(d.pdf), contentType: "application/pdf" }],
-  });
+  const url = urlFlujo();
+  if (!url) throw new ErrorCorreo("Falta POWER_AUTOMATE_CERTIFICADOS_WEBHOOK o no es una URL https.");
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cuerpoFlujo(d)),
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIEMPO_LIMITE_MS),
+    });
+  } catch (e) {
+    const tiempo = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+    throw new ErrorCorreo(tiempo ? "El flujo de Power Automate no respondió a tiempo." : "No se pudo llamar al flujo de Power Automate.");
+  }
+  if (r.status !== 200 && r.status !== 202) {
+    const detalle = await r
+      .json()
+      .then((j: { error?: { code?: string } }) => j.error?.code)
+      .catch(() => undefined);
+    throw new ErrorCorreo(`El flujo de Power Automate respondió ${r.status}${detalle ? ` (${detalle})` : ""}.`);
+  }
 }
