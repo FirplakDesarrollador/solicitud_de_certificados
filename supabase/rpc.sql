@@ -416,3 +416,59 @@ revoke all on function public.sc_ruta_certificado_admin(bigint) from public, ano
 grant execute on function public.sc_ruta_certificado_admin(bigint) to authenticated;
 revoke all on function public.sc_listar_solicitudes(text, integer) from public, anon;
 grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;
+
+-- Envío del certificado por correo al generarlo. Aplicado el 2026-12-15.
+alter table solicitud_certificados.solicitudes
+  add column if not exists correo_enviado_en timestamptz,
+  add column if not exists correo_error text;
+
+-- Registra el resultado del envío del certificado por correo (solo solicitudes
+-- generadas del propio proveedor, con sesión vigente). p_error null = enviado.
+create or replace function public.sc_marcar_envio(p_nit text, p_token text, p_id bigint, p_error text default null)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not solicitud_certificados.sesion_valida(p_nit, p_token) then
+    raise exception 'sesión no válida' using errcode = '42501';
+  end if;
+  update solicitud_certificados.solicitudes
+     set correo_enviado_en = case when p_error is null then now() else correo_enviado_en end,
+         correo_error = left(p_error, 300)
+   where id = p_id and nit = p_nit and estado = 'generada';
+  return found;
+end;
+$$;
+
+drop function if exists public.sc_listar_solicitudes(text, integer);
+
+create or replace function public.sc_listar_solicitudes(p_nit text default null, p_limite integer default 200)
+returns table (id bigint, nit text, correo text, card_name text, tipo text, estado text, creada_en timestamptz,
+               periodo_desde date, periodo_hasta date, archivo_origen text, anexo_sap integer, total_retenido numeric,
+               ruta_certificado text, correo_enviado_en timestamptz, correo_error text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if (select auth.role()) is distinct from 'authenticated'
+     or coalesce((select auth.jwt() ->> 'is_anonymous'), 'false') = 'true' then
+    raise exception 'no autorizado' using errcode = '42501';
+  end if;
+  return query
+    select s.id, s.nit, s.correo, s.card_name, s.tipo, s.estado, s.creada_en, s.periodo_desde, s.periodo_hasta,
+           s.archivo_origen, s.anexo_sap, s.total_retenido, s.ruta_certificado, s.correo_enviado_en, s.correo_error
+      from solicitud_certificados.solicitudes s
+     where p_nit is null or s.nit = p_nit
+     order by s.creada_en desc
+     limit least(greatest(coalesce(p_limite, 200), 1), 500);
+end;
+$$;
+
+revoke all on function public.sc_marcar_envio(text, text, bigint, text) from public;
+grant execute on function public.sc_marcar_envio(text, text, bigint, text) to anon, authenticated;
+revoke all on function public.sc_listar_solicitudes(text, integer) from public, anon;
+grant execute on function public.sc_listar_solicitudes(text, integer) to authenticated;

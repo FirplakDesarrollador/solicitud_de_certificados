@@ -79,7 +79,7 @@ async function Contenido() {
                 "Elige el periodo: por defecto, del 1 de enero a hoy.",
                 "Escribe el correo donde quieres recibir el certificado.",
                 "Pulsa «Solicitar certificado»: calculamos en SAP tus retenciones del periodo.",
-                "Descarga tu certificado en PDF; queda guardado con tu número de radicado.",
+                "Descárgalo en PDF; también te llega al correo que indicaste.",
               ].map((paso, i) => (
                 <li key={paso} className="flex gap-3">
                   <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-firplak/10 text-xs font-semibold text-firplak">

@@ -3,13 +3,15 @@
 import { esSesionVencida, obtenerSesion } from "@/lib/acceso";
 import { guardarCertificado, rutaCertificado } from "@/lib/almacen";
 import { EMPRESA_FIRPLAK, generarPdfCertificado } from "@/lib/certificado-pdf";
+import { correoConfigurado, enviarCertificado } from "@/lib/correo";
 import { datosCertificado } from "@/lib/certificado-sap";
 import { llamarRpc } from "@/lib/supabase";
 import { formatearRadicado, hoyEnColombia, validarSolicitud, type CampoSolicitud } from "@/lib/solicitud";
 
 // Al pedir el certificado: se registra la solicitud (pendiente), se calculan en SAP
 // (solo lectura) las retenciones del NIT en el periodo, se arma el PDF y se guarda en
-// Supabase Storage (bucket privado). Se descarga por /certificado/<id>.
+// Supabase Storage (bucket privado). Se descarga por /certificado/<id> y, si hay
+// SMTP configurado, se envía al correo que indicó el proveedor.
 
 export type EstadoSolicitud = {
   estado: "inicial" | "error" | "registrada";
@@ -24,7 +26,14 @@ export type EstadoSolicitud = {
   existente?: boolean;
   /** Resultado de la generación en SAP. */
   generacion?:
-    | { tipo: "generada"; id: number; archivo: string; total: string }
+    | {
+        tipo: "generada";
+        id: number;
+        archivo: string;
+        total: string;
+        /** Resultado del envío por correo. */
+        correo: "enviado" | "fallido" | "sin_configurar";
+      }
     | { tipo: "sin_retenciones" }
     | { tipo: "no_generada"; motivo: string };
 };
@@ -73,7 +82,16 @@ export async function enviarSolicitud(
       periodo: `${fechaCorta(desde)} al ${fechaCorta(hasta)}`,
       correo,
       existente: r.existente,
-      generacion: await generarEnSap({ id: r.id, radicado, nit, token: sesion.token, desde, hasta }),
+      generacion: await generarEnSap({
+        id: r.id,
+        radicado,
+        nit,
+        token: sesion.token,
+        desde,
+        hasta,
+        correo,
+        periodo: `${fechaCorta(desde)} al ${fechaCorta(hasta)}`,
+      }),
     };
   } catch (error) {
     if (esSesionVencida(error)) {
@@ -99,6 +117,8 @@ async function generarEnSap(s: {
   token: string;
   desde: string;
   hasta: string;
+  correo: string;
+  periodo: string;
 }): Promise<NonNullable<EstadoSolicitud["generacion"]>> {
   try {
     const datos = await datosCertificado(s.nit, s.desde, s.hasta);
@@ -123,10 +143,12 @@ async function generarEnSap(s: {
     const ruta = rutaCertificado(s.nit, archivo);
     await guardarCertificado(ruta, pdf);
     await marcar(s, { p_estado: "generada", p_archivo: archivo, p_ruta: ruta, p_total: total });
+    const correo = await enviarPorCorreo(s, { proveedor: datos.proveedor.nombre, pdf, archivo });
     return {
       tipo: "generada",
       id: s.id,
       archivo,
+      correo,
       total: total.toLocaleString("es-CO", { style: "currency", currency: "COP", minimumFractionDigits: 2 }),
     };
   } catch (error) {
@@ -140,4 +162,31 @@ function marcar(
   datos: { p_estado: "generada" | "sin_retenciones"; p_archivo?: string; p_ruta?: string; p_total?: number },
 ) {
   return llamarRpc<boolean>("sc_marcar_solicitud", { p_nit: s.nit, p_token: s.token, p_id: s.id, ...datos });
+}
+
+/** Envía el certificado al correo de la solicitud y deja registrado el resultado. */
+async function enviarPorCorreo(
+  s: { id: number; nit: string; token: string; correo: string; periodo: string; radicado: string },
+  d: { proveedor: string; pdf: Uint8Array; archivo: string },
+): Promise<"enviado" | "fallido" | "sin_configurar"> {
+  if (!correoConfigurado()) return "sin_configurar";
+  let error: string | null = null;
+  try {
+    await enviarCertificado({
+      para: s.correo,
+      proveedor: d.proveedor,
+      nit: s.nit,
+      periodo: s.periodo,
+      radicado: s.radicado,
+      pdf: d.pdf,
+      nombreArchivo: d.archivo,
+    });
+  } catch (e) {
+    console.error(`No se pudo enviar por correo el certificado ${s.radicado}:`, e);
+    error = e instanceof Error ? e.message : String(e);
+  }
+  await llamarRpc("sc_marcar_envio", { p_nit: s.nit, p_token: s.token, p_id: s.id, p_error: error }).catch((e) =>
+    console.error(`No se pudo registrar el envío del certificado ${s.radicado}:`, e),
+  );
+  return error ? "fallido" : "enviado";
 }

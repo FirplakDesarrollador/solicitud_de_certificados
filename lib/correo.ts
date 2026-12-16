@@ -28,28 +28,44 @@ function configurar(): { transporte: Transporter; remitente: string } {
   return { transporte, remitente: process.env.CORREO_REMITENTE!.trim() };
 }
 
-export async function enviarCertificado(datos: {
+export type DatosCorreoCertificado = {
   para: string;
   proveedor: string;
-  tipo: string | null;
+  nit: string;
+  /** Por ejemplo "01/01/2026 al 15/12/2026". */
+  periodo: string;
+  radicado: string;
   pdf: Uint8Array;
   nombreArchivo: string;
-}): Promise<void> {
+};
+
+const escapar = (t: string) =>
+  t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Asunto y cuerpo (texto y HTML) del correo con el certificado. */
+export function contenidoCorreo(d: Omit<DatosCorreoCertificado, "para" | "pdf" | "nombreArchivo">) {
+  const asunto = `Certificado de retención en la fuente ${d.periodo} - ${d.proveedor}`;
+  const parrafos = [
+    "Hola,",
+    `Adjuntamos el certificado de retención en la fuente de ${d.proveedor} (NIT ${d.nit}) del periodo ${d.periodo}, que solicitaste en el portal de proveedores de Firplak.`,
+    `Número de radicado: ${d.radicado}.`,
+    "Este correo se envió automáticamente; por favor no lo respondas.",
+  ];
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#1f2937;line-height:1.5">${parrafos
+    .map((p) => `<p>${escapar(p)}</p>`)
+    .join("")}<p style="color:#6b7280;font-size:12px">Firplak S.A.S · Portal de proveedores</p></div>`;
+  return { asunto, texto: parrafos.join("\n\n"), html };
+}
+
+export async function enviarCertificado(d: DatosCorreoCertificado): Promise<void> {
   const { transporte, remitente } = configurar();
-  const tipo = datos.tipo ? ` (${datos.tipo.toLowerCase()})` : "";
+  const { asunto, texto, html } = contenidoCorreo(d);
   await transporte.sendMail({
     from: remitente,
-    to: datos.para,
-    subject: `Certificado de retención${tipo} - ${datos.proveedor}`,
-    text: [
-      "Hola,",
-      "",
-      `Adjuntamos el certificado de retención${tipo} de ${datos.proveedor}, generado en SAP Business One.`,
-      "",
-      "Este correo se envió automáticamente desde la solicitud de certificados de Firplak.",
-    ].join("\n"),
-    attachments: [
-      { filename: datos.nombreArchivo, content: Buffer.from(datos.pdf), contentType: "application/pdf" },
-    ],
+    to: d.para,
+    subject: asunto,
+    text: texto,
+    html,
+    attachments: [{ filename: d.nombreArchivo, content: Buffer.from(d.pdf), contentType: "application/pdf" }],
   });
 }

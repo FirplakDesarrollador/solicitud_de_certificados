@@ -35,6 +35,17 @@ export function FormularioSolicitud({ desde, hasta, hoy }: { desde: string; hast
               Generamos con los datos de SAP tu certificado de retención del periodo <strong>{estado.periodo}</strong>,
               por un total retenido de <strong>{g.total}</strong>.
             </p>
+            {g.correo === "enviado" && (
+              <p>
+                También te lo enviamos a <strong>{estado.correo}</strong>. Si no lo ves, revisa la carpeta de correo no
+                deseado.
+              </p>
+            )}
+            {g.correo === "fallido" && (
+              <p className="text-amber-700">
+                No pudimos enviarlo a <strong>{estado.correo}</strong>; descárgalo aquí.
+              </p>
+            )}
             <a
               href={`/certificado/${g.id}`}
               className="inline-flex h-11 items-center self-start rounded-lg bg-firplak px-6 font-medium text-white shadow-sm transition-colors hover:bg-firplak-oscuro focus-visible:ring-4 focus-visible:ring-firplak/25 focus-visible:outline-none"

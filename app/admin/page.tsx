@@ -22,6 +22,8 @@ type Fila = {
   anexo_sap: number | null;
   total_retenido: number | null;
   ruta_certificado: string | null;
+  correo_enviado_en: string | null;
+  correo_error: string | null;
 };
 
 /** "2026-01-01" → "01/01/2026" */
@@ -178,6 +180,17 @@ async function Contenido({ searchParams }: Pick<PageProps<"/admin">, "searchPara
                       >
                         Descargar PDF
                       </a>
+                    )}
+                    {f.correo_enviado_en ? (
+                      <span className="block text-xs text-emerald-700">
+                        Enviado por correo {fecha.format(new Date(f.correo_enviado_en))}
+                      </span>
+                    ) : (
+                      f.correo_error && (
+                        <span className="block text-xs text-amber-700" title={f.correo_error}>
+                          Falló el envío por correo
+                        </span>
+                      )
                     )}
                   </td>
                 </tr>
